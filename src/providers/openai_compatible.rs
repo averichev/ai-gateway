@@ -1,7 +1,7 @@
 use std::{collections::HashSet, time::Duration};
 
 use async_trait::async_trait;
-use reqwest::{Client, Method, RequestBuilder, StatusCode};
+use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -34,15 +34,15 @@ impl OpenAiCompatibleProvider {
     fn request(
         &self,
         method: Method,
-        base_url: &str,
+        base_url: &Url,
         path: &str,
         timeout_ms: i32,
         api_key: &str,
     ) -> Result<RequestBuilder, ProviderError> {
-        if timeout_ms <= 0 || validate_base_url(base_url).is_err() {
+        if timeout_ms <= 0 {
             return Err(ProviderError::InvalidConfiguration);
         }
-        let url = format!("{}/{path}", base_url.trim_end_matches('/'));
+        let url = format!("{}/{path}", base_url.as_str().trim_end_matches('/'));
         Ok(self
             .client
             .request(method, url)
@@ -51,9 +51,8 @@ impl OpenAiCompatibleProvider {
     }
 }
 
-fn validate_base_url(base_url: &str) -> Result<(), &'static str> {
-    let url = reqwest::Url::parse(base_url)
-        .map_err(|_| "Укажите корректный HTTP(S) base URL провайдера")?;
+fn parse_base_url(base_url: &str) -> Result<Url, &'static str> {
+    let url = Url::parse(base_url).map_err(|_| "Укажите корректный HTTP(S) base URL провайдера")?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -63,7 +62,7 @@ fn validate_base_url(base_url: &str) -> Result<(), &'static str> {
     {
         return Err("Base URL должен использовать HTTP(S), без credentials, query и fragment");
     }
-    Ok(())
+    Ok(url)
 }
 
 async fn send_request(request: RequestBuilder) -> Result<(StatusCode, String), ProviderError> {
@@ -81,14 +80,6 @@ async fn send_request(request: RequestBuilder) -> Result<(StatusCode, String), P
     Ok((status, body))
 }
 
-fn upstream_error(status: StatusCode) -> ProviderError {
-    // Upstreams may echo arguments or credentials in their errors.
-    ProviderError::Upstream {
-        status: Some(status.as_u16()),
-        message: format!("HTTP {} from upstream", status.as_u16()),
-    }
-}
-
 #[async_trait]
 impl ProviderAdapter for OpenAiCompatibleProvider {
     fn kind(&self) -> &'static str {
@@ -96,7 +87,7 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
     }
 
     fn validate_config(&self, route: &ResolvedRouteRecord) -> Result<(), &'static str> {
-        validate_base_url(&route.provider_base_url)
+        parse_base_url(&route.provider_base_url).map(|_| ())
     }
 
     async fn list_models(
@@ -105,10 +96,14 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
         timeout_ms: i32,
         api_key: &str,
     ) -> Result<Vec<String>, ProviderError> {
-        let request = self.request(Method::GET, base_url, "models", timeout_ms, api_key)?;
+        let base_url = parse_base_url(base_url).map_err(|_| ProviderError::InvalidConfiguration)?;
+        let request = self.request(Method::GET, &base_url, "models", timeout_ms, api_key)?;
         let (status, body) = send_request(request).await?;
         if !status.is_success() {
-            return Err(upstream_error(status));
+            return Err(ProviderError::Upstream {
+                status: status.as_u16(),
+                hint: None,
+            });
         }
         let list: OpenAiModelList = serde_json::from_str(&body)
             .map_err(|_| invalid_response("malformed model list", None))?;
@@ -133,20 +128,20 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
         if route.external_model.trim().is_empty() {
             return Err(ProviderError::InvalidConfiguration);
         }
+        let base_url = parse_base_url(&route.provider_base_url)
+            .map_err(|_| ProviderError::InvalidConfiguration)?;
         let upstream = self.request(
             Method::POST,
-            &route.provider_base_url,
+            &base_url,
             "chat/completions",
             route.provider_timeout_ms,
             api_key,
         )?;
-        let payload = OpenAiRequestPayload::from_generate_request(route, request);
+        let payload =
+            OpenAiRequestPayload::from_generate_request(&route.external_model, &base_url, request);
         let (status, body) = send_request(upstream.json(&payload)).await?;
         if !status.is_success() {
-            if request.uses_tools() && is_tool_calling_unsupported(status, &body) {
-                return Err(ProviderError::ToolCallingNotSupported);
-            }
-            return Err(upstream_error(status));
+            return Err(generation_error(status, &body, request));
         }
         let parsed: OpenAiResponsePayload = serde_json::from_str(&body).map_err(|_| {
             // Keep reported usage even when a malformed choice cannot decode.
@@ -293,17 +288,38 @@ fn map_transport_error(error: reqwest::Error) -> ProviderError {
     }
 }
 
-fn is_tool_calling_unsupported(status: StatusCode, body: &str) -> bool {
-    if !matches!(
+fn generation_error(status: StatusCode, body: &str, request: &GenerateRequestDto) -> ProviderError {
+    let mut hint = None;
+    if matches!(
         status,
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY | StatusCode::NOT_IMPLEMENTED
-    ) {
-        return false;
+    ) && let Ok(payload) = serde_json::from_str::<OpenAiErrorPayload>(body)
+    {
+        let error = payload.error;
+        hint = match error.rejected_parameter() {
+            Some("temperature") if request.options.temperature.is_some() => Some(
+                "Отклонён параметр «Температура» (options.temperature). Повторите запрос без него.",
+            ),
+            Some("max_tokens" | "max_completion_tokens")
+                if request.options.max_tokens.is_some() =>
+            {
+                Some(
+                    "Отклонён параметр «Максимум токенов ответа» (options.max_tokens). Измените лимит или уберите его.",
+                )
+            }
+            _ if request.uses_tools() && is_tool_calling_unsupported(&error) => {
+                return ProviderError::ToolCallingNotSupported;
+            }
+            _ => None,
+        };
     }
-    let Ok(error) = serde_json::from_str::<OpenAiErrorPayload>(body) else {
-        return false;
-    };
-    let error = error.error;
+    ProviderError::Upstream {
+        status: status.as_u16(),
+        hint,
+    }
+}
+
+fn is_tool_calling_unsupported(error: &OpenAiErrorDetails) -> bool {
     let message = error.message.to_ascii_lowercase();
     let mentions_tools = [
         "tools",
@@ -345,17 +361,25 @@ struct OpenAiRequestPayload<'a> {
     tool_choice: Option<OpenAiToolChoicePayload<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_tokens: Option<i32>,
+    #[serde(flatten)]
+    token_limit: Option<OpenAiTokenLimit>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum OpenAiTokenLimit {
+    MaxCompletionTokens(i32),
+    MaxTokens(i32),
 }
 
 impl<'a> OpenAiRequestPayload<'a> {
     fn from_generate_request(
-        route: &'a ResolvedRouteRecord,
+        model: &'a str,
+        base_url: &Url,
         request: &'a GenerateRequestDto,
     ) -> Self {
         Self {
-            model: &route.external_model,
+            model,
             messages: request
                 .messages
                 .iter()
@@ -377,7 +401,13 @@ impl<'a> OpenAiRequestPayload<'a> {
                 },
             }),
             temperature: request.options.temperature,
-            max_tokens: request.options.max_tokens,
+            token_limit: request.options.max_tokens.map(|limit| {
+                if base_url.origin().ascii_serialization() == "https://api.openai.com" {
+                    OpenAiTokenLimit::MaxCompletionTokens(limit)
+                } else {
+                    OpenAiTokenLimit::MaxTokens(limit)
+                }
+            }),
         }
     }
 }
@@ -526,6 +556,18 @@ struct OpenAiErrorDetails {
     code: Option<String>,
 }
 
+impl OpenAiErrorDetails {
+    fn rejected_parameter(&self) -> Option<&str> {
+        self.param.as_deref().or_else(|| {
+            let quoted = self
+                .message
+                .strip_prefix("Unsupported parameter: '")
+                .or_else(|| self.message.strip_prefix("Unsupported value: '"))?;
+            quoted.split_once('\'').map(|(name, _)| name)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -551,6 +593,70 @@ mod tests {
     #[derive(Clone)]
     struct MockApiState {
         request_count: Arc<AtomicUsize>,
+    }
+
+    #[test]
+    fn optional_generation_controls_follow_the_configured_endpoint() {
+        let messages = json!([{"role": "user", "content": "Кто ты?"}]);
+        let defaults: GenerateRequestDto = serde_json::from_value(json!({
+            "model": "smart-default", "messages": messages
+        }))
+        .unwrap();
+        let mut custom = defaults.clone();
+        custom.options.temperature = Some(0.0);
+        custom.options.max_tokens = Some(256);
+
+        for (endpoint, limit_field) in [
+            ("https://API.openai.com:443/v1/", "max_completion_tokens"),
+            ("https://api.openai.com.proxy.example/v1", "max_tokens"),
+        ] {
+            let url = Url::parse(endpoint).unwrap();
+            let payload = |request: &GenerateRequestDto| {
+                serde_json::to_value(OpenAiRequestPayload::from_generate_request(
+                    "gpt-6.2-sol",
+                    &url,
+                    request,
+                ))
+                .unwrap()
+            };
+            let mut expected = json!({"model": "gpt-6.2-sol", "messages": messages});
+            assert_eq!(payload(&defaults), expected);
+            expected[limit_field] = json!(256);
+            expected["temperature"] = json!(0.0);
+            assert_eq!(payload(&custom), expected);
+        }
+    }
+
+    #[test]
+    fn rejection_hints_only_name_known_options_present_in_the_request() {
+        let request: GenerateRequestDto = serde_json::from_value(json!({
+            "model": "test", "messages": [{"role":"user", "content":"test"}],
+            "options": {"temperature": 0.2, "max_tokens": 128}
+        }))
+        .unwrap();
+        for (param, option) in [
+            ("temperature", Some("options.temperature")),
+            ("max_completion_tokens", Some("options.max_tokens")),
+            ("private-parameter", None),
+        ] {
+            let body = json!({"error": {"param": param, "code": "unsupported_value", "message": "private-prompt"}}).to_string();
+            let error = generation_error(StatusCode::BAD_REQUEST, &body, &request);
+            let message = error.client_message();
+            assert_eq!(error.client_code(), "provider_error");
+            assert!(message.contains("400"));
+            if let Some(option) = option {
+                assert!(message.contains(option));
+            } else {
+                assert!(!message.contains("options."));
+            }
+            assert!(!message.contains("private"));
+            assert!(!error.safe_diagnostic().contains("private"));
+        }
+        let mut defaults = request;
+        defaults.options = GenerateOptionsDto::default();
+        let body = r#"{"error":{"param":"temperature"}}"#;
+        let error = generation_error(StatusCode::BAD_REQUEST, body, &defaults);
+        assert!(!error.client_message().contains("options.temperature"));
     }
 
     #[tokio::test]
@@ -661,6 +767,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.client_code(), "provider_error");
         assert_eq!(error.upstream_status(), Some(400));
+        assert!(error.client_message().contains("options.max_tokens"));
 
         server.abort();
         tokio::time::timeout(Duration::from_secs(1), server)

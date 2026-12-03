@@ -62,8 +62,8 @@ Tenant определяется по machine token. Alias ищется толь�
 - `messages[].tool_call_id` — обязательный идентификатор вызова для сообщения `tool`; `content` содержит результат строкой, включая JSON, сериализованный клиентом.
 - `tools` — необязательный массив `{name, description, parameters}`. `parameters` — JSON Schema с корневым `"type": "object"`, без OpenAI-обёртки `function`.
 - `tool_choice` — необязательное `"auto"`, `"none"`, `"required"` или `{"name": "weather"}`. Именованный выбор должен ссылаться на объявленный инструмент; `auto`/`required` требуют непустого `tools`. При отсутствии поля используется поведение провайдера.
-- `options.temperature` — optional.
-- `options.max_tokens` — optional.
+- `options.temperature` задаёт температуру, если модель поддерживает этот параметр. Без него модель использует свои настройки.
+- `options.max_tokens` задаёт лимит токенов генерации. Для прямого подключения к `https://api.openai.com` адаптер передаёт его как `max_completion_tokens`, для остальных совместимых серверов — как `max_tokens`. Если поле опущено, действует лимит провайдера. У OpenAI лимит включает токены рассуждения. [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 
 ### Success response
 
@@ -378,4 +378,4 @@ Readiness не вызывает `ProviderAdapter.generate`, не отправл�
 | `invalid_request` | Проверьте JSON, лимиты, JSON Schema и полноту истории tool calls/results |
 | `storage_error`, `failed to persist request log` | Проверьте доступ к настроенной базе данных. Ошибка записи истории не отменяет уже выполненную генерацию |
 
-Gateway и smoke-test не делают автоматических повторов, fallback или переходов по upstream redirect. Если модель отклонила `max_tokens`, опустите `options.max_tokens` и повторите вручную; smoke-test изначально не задаёт provider-specific ограничения токенов.
+Gateway и smoke-test не делают автоматических повторов, fallback или переходов по upstream redirect. Если провайдер указывает, что отклонил температуру или лимит токенов, шлюз называет соответствующее поле в сообщении об ошибке. Для проверки с настройками модели оставьте оба поля пустыми в разделе «Проверка генерации».

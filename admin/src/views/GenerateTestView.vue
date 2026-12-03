@@ -27,8 +27,8 @@ const routes = ref<ModelRouteItem[]>([])
 const model = ref('')
 const systemPrompt = ref('')
 const userPrompt = ref('Скажи коротко: шлюз работает?')
-const temperature = ref<number | null>(0.2)
-const maxTokens = ref<number | null>(128)
+const temperature = ref<number | null>(null)
+const maxTokens = ref<number | null>(null)
 const sending = ref(false)
 const errorMessage = ref('')
 const response = ref<GenerateResponse | null>(null)
@@ -105,7 +105,7 @@ async function sendRequest() {
     response.value = await generateText(activeTenantId.value, {
       model: model.value.trim(),
       messages,
-      options,
+      options: Object.keys(options).length ? options : undefined,
     })
     latencyMs.value = Math.round(performance.now() - startedAt)
   } catch (error) {
@@ -179,8 +179,9 @@ watch(activeTenantId, loadRoutes)
                 <div class="field">
                   <label for="temperature">Температура</label>
                   <InputNumber
-                    id="temperature"
+                    input-id="temperature"
                     v-model="temperature"
+                    placeholder="По умолчанию у модели"
                     :min="0"
                     :max="2"
                     :step="0.1"
@@ -194,10 +195,16 @@ watch(activeTenantId, loadRoutes)
               <div class="col-span-12 md:col-span-6">
                 <div class="field">
                   <label for="maxTokens">Максимум токенов ответа</label>
-                  <InputNumber id="maxTokens" v-model="maxTokens" :min="1" :step="1" show-buttons />
+                  <InputNumber
+                    input-id="maxTokens"
+                    v-model="maxTokens"
+                    placeholder="Лимит провайдера"
+                    :min="1"
+                    :step="1"
+                    show-buttons
+                  />
                   <p class="field-help">
-                    Это лимит длины ответа провайдера. Если он мал, ответ будет обрезан.
-                    Если провайдер отклоняет этот параметр, очистите поле и повторите вручную.
+                    Лимит может включать токены рассуждения. При малом лимите ответ может оборваться до вывода текста.
                   </p>
                 </div>
               </div>

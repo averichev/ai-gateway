@@ -60,10 +60,11 @@ impl ProviderRegistry {
 pub enum ProviderError {
     #[error("provider timeout: {0}")]
     Timeout(String),
-    #[error("provider upstream error: {message}")]
+    #[error("upstream HTTP {status}")]
     Upstream {
-        status: Option<u16>,
-        message: String,
+        status: u16,
+        /// Fixed guidance selected by the adapter. Upstream text may contain secrets.
+        hint: Option<&'static str>,
     },
     #[error("invalid provider response: {message}")]
     InvalidResponse {
@@ -120,13 +121,10 @@ impl ProviderError {
     pub fn client_message(&self) -> String {
         match self {
             Self::Timeout(_) => "Провайдер не ответил вовремя".to_owned(),
-            Self::Upstream {
-                status: Some(status),
-                ..
-            } => {
-                format!("Провайдер вернул ошибку: HTTP {status} from upstream")
-            }
-            Self::Upstream { status: None, .. } => "Провайдер вернул ошибку".to_owned(),
+            Self::Upstream { status, hint } => match hint {
+                Some(hint) => format!("Провайдер вернул HTTP {status}. {hint}"),
+                None => format!("Провайдер вернул HTTP {status}."),
+            },
             Self::InvalidResponse { .. } => "Провайдер вернул некорректный ответ".to_owned(),
             Self::ToolCallingNotSupported => {
                 "Выбранная модель или провайдер не поддерживает запрошенный Tool Calling".to_owned()
@@ -147,7 +145,7 @@ impl ProviderError {
 
     pub fn upstream_status(&self) -> Option<u16> {
         match self {
-            Self::Upstream { status, .. } => *status,
+            Self::Upstream { status, .. } => Some(*status),
             _ => None,
         }
     }
@@ -185,17 +183,13 @@ mod tests {
                 message: "private-tool-arguments".to_owned(),
                 usage: None,
             },
-            ProviderError::Upstream {
-                status: Some(503),
-                message: "private-document".to_owned(),
-            },
         ] {
             assert!(!error.safe_diagnostic().contains("private"));
             assert!(!error.client_message().contains("private"));
         }
         let error = ProviderError::Upstream {
-            status: Some(503),
-            message: "private-document".to_owned(),
+            status: 503,
+            hint: None,
         };
         assert!(error.safe_diagnostic().contains("503"));
         assert_eq!(error.client_code(), "provider_error");

@@ -127,7 +127,7 @@ const GENERATE_DESCRIPTION: &str = r#"Основной клиентский endp
                 "request_id": "req_4d4d6f4df77f4c1e8260f60f052f63cc",
                 "error": {
                     "code": "provider_error",
-                    "message": "Провайдер вернул ошибку: HTTP 400 from upstream"
+                    "message": "Провайдер вернул HTTP 400. Отклонён параметр «Температура» (options.temperature). Повторите запрос без него."
                 }
             })
         ),

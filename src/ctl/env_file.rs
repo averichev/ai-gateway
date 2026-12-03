@@ -67,10 +67,10 @@ impl EnvFile {
     }
 
     pub(super) fn update_source(&self) -> Result<Option<UpdateLocation<'_>>> {
-        let Some(value) = self.get("GATEWAY_UPDATE_SOURCE").filter(|s| !s.is_empty()) else {
+        let setting = self.get("GATEWAY_UPDATE_SOURCE").map(OsStr::new);
+        let Some(location) = UpdateLocation::from_setting(setting) else {
             return Ok(None);
         };
-        let location = UpdateLocation::new(OsStr::new(value));
         if location
             .legacy_file()
             .is_some_and(|path| !path.is_absolute())
@@ -258,6 +258,13 @@ mod tests {
     #[tokio::test]
     async fn manifest_url_passes_validation_without_a_docker_mount() {
         let mut env = EnvFile::default();
+        assert!(matches!(
+            env.update_source().unwrap(),
+            Some(UpdateLocation::Manifest(
+                "https://app.releases.veruna.systems/ai-gateway/manifest.json"
+            ))
+        ));
+        env.set("GATEWAY_UPDATE_SOURCE", "");
         assert!(env.update_source().unwrap().is_none());
         env.set(
             "GATEWAY_UPDATE_SOURCE",

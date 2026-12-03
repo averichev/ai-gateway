@@ -11,6 +11,7 @@ pub const VERSION: &str = match option_env!("AI_GATEWAY_RELEASE_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
+const DEFAULT_MANIFEST_URL: &str = "https://app.releases.veruna.systems/ai-gateway/manifest.json";
 const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Default)]
@@ -52,6 +53,14 @@ pub(crate) enum UpdateLocation<'a> {
 }
 
 impl<'a> UpdateLocation<'a> {
+    pub(crate) fn from_setting(value: Option<&'a OsStr>) -> Option<Self> {
+        match value {
+            None => Some(Self::Manifest(DEFAULT_MANIFEST_URL)),
+            Some(value) if value.is_empty() => None,
+            Some(value) => Some(Self::new(value)),
+        }
+    }
+
     pub(crate) fn new(value: &'a OsStr) -> Self {
         let path = Path::new(value);
         match value.to_str() {
@@ -105,8 +114,8 @@ impl<'a> UpdateLocation<'a> {
 impl Updates {
     pub(crate) async fn launch(_address: SocketAddr) -> Result<Self, Box<dyn std::error::Error>> {
         let mode = env::var_os("GATEWAY_UPDATE_MODE").unwrap_or_else(|| "external".into());
-        let source = env::var_os("GATEWAY_UPDATE_SOURCE").filter(|value| !value.is_empty());
-        let source = source.as_deref().map(UpdateLocation::new);
+        let source = env::var_os("GATEWAY_UPDATE_SOURCE");
+        let source = UpdateLocation::from_setting(source.as_deref());
         let internal = env::args()
             .nth(1)
             .is_some_and(|arg| arg.starts_with("--standalone-updater-"));
@@ -120,7 +129,8 @@ impl Updates {
             },
             #[cfg(target_os = "linux")]
             Some(mode @ ("supervisor" | "standalone")) => {
-                let location = source.ok_or("для установки требуется GATEWAY_UPDATE_SOURCE")?;
+                let location =
+                    source.ok_or("режим установки несовместим с пустым GATEWAY_UPDATE_SOURCE")?;
                 linux::launch(location.source()?, mode, _address).await
             }
             _ => Err("недопустимый GATEWAY_UPDATE_MODE для этой платформы".into()),
@@ -131,7 +141,7 @@ impl Updates {
         let (mode, reason, status) = match self {
             Self::Disabled => (
                 "disabled",
-                "Источник обновлений не настроен.",
+                "Проверка обновлений отключена.",
                 OperationStatus::default(),
             ),
             Self::External(monitor) => (
@@ -154,7 +164,7 @@ impl Updates {
 
     pub fn check(&self) -> standalone_updater::Result<OperationStatus> {
         match self {
-            Self::Disabled => Err(UpdateError::Unsupported("источник обновлений не настроен")),
+            Self::Disabled => Err(UpdateError::Unsupported("проверка обновлений отключена")),
             Self::External(monitor) => monitor.check(),
             #[cfg(target_os = "linux")]
             Self::Managed(manager) => manager.check(),

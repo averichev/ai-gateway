@@ -5,9 +5,11 @@ export POSTGRES_USER="${POSTGRES_USER:-ai_gateway}"
 export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-ai_gateway}"
 export POSTGRES_DB="${POSTGRES_DB:-ai_gateway}"
 export APP_HOST="${APP_HOST:-0.0.0.0}"
-export ADMIN_DIST_DIR="${ADMIN_DIST_DIR:-/app/admin/dist}"
-# agctl replaces the complete image.
-export GATEWAY_UPDATE_MODE=external
+if [[ "${GATEWAY_UPDATE_MODE-}" == standalone ]]; then
+  echo "Use GATEWAY_UPDATE_MODE=supervisor in Docker to keep the container running during updates." >&2
+  exit 1
+fi
+
 # Earlier images created a local PostgreSQL cluster even without DATABASE_URL.
 # Keep using that cluster when an existing volume is attached during an upgrade.
 if [[ ! -v DATABASE_URL && -s "${PGDATA:-/var/lib/postgresql/data}/PG_VERSION" ]]; then

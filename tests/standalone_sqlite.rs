@@ -15,6 +15,8 @@ fn server_command(directory: &Path, master_key: Option<&str>) -> Command {
         .current_dir(directory)
         .env_remove("DATABASE_URL")
         .env_remove("GATEWAY_MASTER_KEY")
+        .env_remove("GATEWAY_UPDATE_MODE")
+        .env_remove("GATEWAY_UPDATE_DIR")
         .env("GATEWAY_UPDATE_SOURCE", "")
         .env("APP_HOST", "127.0.0.1")
         .env("PORT", "0")
@@ -28,7 +30,11 @@ fn server_command(directory: &Path, master_key: Option<&str>) -> Command {
 }
 
 async fn start_server(directory: &Path, master_key: Option<&str>) -> (Child, String) {
-    let mut child = server_command(directory, master_key).spawn().unwrap();
+    start_command(server_command(directory, master_key)).await
+}
+
+async fn start_command(mut command: Command) -> (Child, String) {
+    let mut child = command.spawn().unwrap();
     let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
     let url = timeout(Duration::from_secs(15), async {
         while let Some(line) = lines.next_line().await.unwrap() {
@@ -45,12 +51,8 @@ async fn start_server(directory: &Path, master_key: Option<&str>) -> (Child, Str
     (child, url)
 }
 
-#[tokio::test]
-async fn standalone_reopens_database_and_encrypted_secrets_without_environment_keys() {
-    let directory = tempfile::tempdir().unwrap();
-    let client = Client::new();
-    let (mut first, url) = start_server(directory.path(), None).await;
-    let account: Value = client
+async fn register_owner(client: &Client, url: &str) -> Value {
+    client
         .post(format!("{url}/api/auth/register"))
         .json(&json!({"email":"sqlite@example.test","password":"sqlite-test-password"}))
         .send()
@@ -60,7 +62,53 @@ async fn standalone_reopens_database_and_encrypted_secrets_without_environment_k
         .unwrap()
         .json()
         .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn embedded_linux_builds_enable_web_installation_by_default() {
+    let directory = tempfile::tempdir().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut command = server_command(directory.path(), None);
+    command
+        .env_remove("GATEWAY_UPDATE_SOURCE")
+        .env("PORT", port.to_string());
+    let (mut child, url) = start_command(command).await;
+
+    let client = Client::new();
+    let account = register_owner(&client, &url).await;
+    let summary: Value = client
+        .get(format!("{url}/api/admin/updates"))
+        .bearer_auth(account["token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
         .unwrap();
+
+    let managed = cfg!(all(target_os = "linux", feature = "embedded-admin"));
+    assert_eq!(
+        summary["installation_mode"],
+        if managed { "supervisor" } else { "external" }
+    );
+    assert_eq!(summary["installation_supported"], managed, "{summary}");
+    assert_eq!(directory.path().join("updater").is_dir(), managed);
+    child.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn standalone_reopens_database_and_encrypted_secrets_without_environment_keys() {
+    let directory = tempfile::tempdir().unwrap();
+    let client = Client::new();
+    let (mut first, url) = start_server(directory.path(), None).await;
+    let account = register_owner(&client, &url).await;
     assert!(account["user"]["id"].is_string());
     assert!(directory.path().join("ai-gateway.sqlite3").is_file());
     let key_file = directory.path().join("ai-gateway.key");

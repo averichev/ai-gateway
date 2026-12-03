@@ -7,5 +7,6 @@ admin/dist
 
 ai-gateway.sqlite3
 ai-gateway.sqlite3-*
+updater
 **/ai-gateway.key
 **/.ai-gateway.key-*

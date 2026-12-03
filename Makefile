@@ -45,8 +45,10 @@ docker-check:
 		exit 1; \
 	}
 
+docker-build: export AI_GATEWAY_RELEASE_VERSION ?= $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null))
 docker-build: docker-check
-	docker buildx build --builder $(DOCKER_BUILDER) $(DOCKER_BUILD_FLAGS) -t $(IMAGE):$(TAG) .
+	docker buildx build --builder $(DOCKER_BUILDER) $(DOCKER_BUILD_FLAGS) \
+		--build-arg AI_GATEWAY_RELEASE_VERSION -t $(IMAGE):$(TAG) .
 
 # Docker needs the listener port from the env-file when publishing it on the host.
 docker-run: docker-check ensure-env

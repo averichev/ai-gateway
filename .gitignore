@@ -6,6 +6,9 @@
 /ai-gateway.sqlite3
 /ai-gateway.sqlite3-*
 
+# Standalone update files in the service working directory
+/updater/
+
 # Locally generated master key and its temporary files
 ai-gateway.key
 .ai-gateway.key-*

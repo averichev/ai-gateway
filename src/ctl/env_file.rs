@@ -67,8 +67,19 @@ impl EnvFile {
     }
 
     pub(super) fn update_source(&self) -> Result<Option<UpdateLocation<'_>>> {
+        let mode = self.get("GATEWAY_UPDATE_MODE");
+        if !matches!(mode, None | Some("supervisor" | "external")) {
+            return Err(CtlError::Validation(
+                "В Docker допустимы режимы обновления supervisor и external".into(),
+            ));
+        }
         let setting = self.get("GATEWAY_UPDATE_SOURCE").map(OsStr::new);
         let Some(location) = UpdateLocation::from_setting(setting) else {
+            if mode == Some("supervisor") {
+                return Err(CtlError::Validation(
+                    "Режим supervisor несовместим с пустым GATEWAY_UPDATE_SOURCE".into(),
+                ));
+            }
             return Ok(None);
         };
         if location
@@ -285,5 +296,17 @@ mod tests {
         assert!(env.update_source().is_err());
         env.set("GATEWAY_UPDATE_SOURCE", "relative/source.json");
         assert!(env.update_source().is_err());
+    }
+
+    #[test]
+    fn docker_update_mode_is_validated_before_replacing_the_container() {
+        let mut env = EnvFile::default();
+        env.set("GATEWAY_UPDATE_SOURCE", "");
+        for mode in ["standalone", "typo", "supervisor"] {
+            env.set("GATEWAY_UPDATE_MODE", mode);
+            assert!(env.update_source().is_err());
+        }
+        env.set("GATEWAY_UPDATE_MODE", "external");
+        assert!(env.update_source().unwrap().is_none());
     }
 }

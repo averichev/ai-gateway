@@ -8,8 +8,8 @@ pub(crate) mod linux;
 
 pub const PRODUCT_ID: &str = env!("GATEWAY_PRODUCT_ID");
 pub const VERSION: &str = match option_env!("AI_GATEWAY_RELEASE_VERSION") {
-    Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
+    Some(version) if !version.is_empty() => version,
+    _ => env!("CARGO_PKG_VERSION"),
 };
 const DEFAULT_MANIFEST_URL: &str = "https://app.releases.veruna.systems/ai-gateway/manifest.json";
 const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
@@ -113,13 +113,28 @@ impl<'a> UpdateLocation<'a> {
 
 impl Updates {
     pub(crate) async fn launch(_address: SocketAddr) -> Result<Self, Box<dyn std::error::Error>> {
-        let mode = env::var_os("GATEWAY_UPDATE_MODE").unwrap_or_else(|| "external".into());
+        let mode = env::var_os("GATEWAY_UPDATE_MODE");
         let source = env::var_os("GATEWAY_UPDATE_SOURCE");
         let source = UpdateLocation::from_setting(source.as_deref());
         let internal = env::args()
             .nth(1)
             .is_some_and(|arg| arg.starts_with("--standalone-updater-"));
-        match mode.to_str() {
+        #[cfg(all(target_os = "linux", feature = "embedded-admin"))]
+        if mode.is_none() && source.is_some() && !internal {
+            use std::{os::unix::process::CommandExt, process::Command};
+
+            // Older signed releases need the same explicit settings in the child
+            // environment. Re-exec once, before opening the database or listener.
+            let mut supervisor = Command::new(env::current_exe()?);
+            supervisor
+                .args(env::args_os().skip(1))
+                .env("GATEWAY_UPDATE_MODE", "supervisor");
+            if env::var_os("GATEWAY_UPDATE_DIR").is_none() {
+                supervisor.env("GATEWAY_UPDATE_DIR", env::current_dir()?.join("updater"));
+            }
+            return Err(supervisor.exec().into());
+        }
+        match mode.as_deref().unwrap_or(OsStr::new("external")).to_str() {
             Some("external") if internal => {
                 Err("служебная команда требует настроенного Linux runtime".into())
             }
@@ -146,7 +161,11 @@ impl Updates {
             ),
             Self::External(monitor) => (
                 "external",
-                "Версию устанавливает система развёртывания.",
+                if cfg!(all(target_os = "linux", feature = "embedded-admin")) {
+                    "Включён режим external. Для установки из админки удалите GATEWAY_UPDATE_MODE=external из окружения и перезапустите службу."
+                } else {
+                    "Для установки официальных выпусков из админки используйте Linux-сборку шлюза со встроенным интерфейсом."
+                },
                 monitor.status()?,
             ),
             #[cfg(target_os = "linux")]

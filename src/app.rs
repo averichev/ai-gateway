@@ -22,6 +22,7 @@ use crate::{
     domain::{ErrorBodyDto, ErrorResponseDto, HealthResponseDto},
     http::{admin, auth, generate, updates},
     openapi::ApiDoc,
+    providers::{ProviderError, ProviderRegistry},
     repositories::{AuthRepository, RepositoryError, RequestsRepository, RoutesRepository},
     security::SecretCrypto,
     usecases::generate::{GenerateService, ServiceError},
@@ -36,6 +37,7 @@ const HEALTHCHECK_DESCRIPTION: &str = r#"Проверяет, что HTTP-сер�
 pub struct AppState {
     pub generate_service: Arc<GenerateService>,
     pub readiness_service: Arc<ReadinessService>,
+    pub provider_registry: ProviderRegistry,
     pub auth_repo: Arc<AuthRepository>,
     pub routes_repo: Arc<RoutesRepository>,
     pub requests_repo: Arc<RequestsRepository>,
@@ -87,6 +89,10 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/api/admin/tenants/{tenant_id}/providers",
             post(admin::save_provider),
+        )
+        .route(
+            "/api/admin/tenants/{tenant_id}/providers/{provider_id}/models",
+            get(admin::list_provider_models),
         )
         .route(
             "/api/admin/tenants/{tenant_id}/providers/{provider_id}/secret",
@@ -225,6 +231,15 @@ impl From<ServiceError> for AppHttpError {
 impl From<RepositoryError> for AppHttpError {
     fn from(value: RepositoryError) -> Self {
         ServiceError::from(value).into()
+    }
+}
+
+impl From<ProviderError> for AppHttpError {
+    fn from(error: ProviderError) -> Self {
+        Self::new(
+            error.http_status(),
+            Self::body(error.client_code(), error.client_message()),
+        )
     }
 }
 

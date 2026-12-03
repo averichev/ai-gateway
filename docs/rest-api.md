@@ -213,6 +213,7 @@ Gateway возвращает понятную внутреннюю ошибку:
 - `GET /api/admin/tenants/:tenant_id/requests`
 - `GET /api/admin/tenants/:tenant_id/requests/:id`
 - `GET /api/admin/tenants/:tenant_id/providers`
+- `GET /api/admin/tenants/:tenant_id/providers/:provider_id/models`
 - `POST /api/admin/tenants/:tenant_id/providers`
 - `POST /api/admin/tenants/:tenant_id/providers/:provider_id/secret`
 - `GET /api/admin/tenants/:tenant_id/model-routes`
@@ -251,6 +252,12 @@ Query params:
   }
 ]
 ```
+
+### GET `/api/admin/tenants/:tenant_id/providers/:provider_id/models`
+
+Для запроса нужны административная сессия и доступ на чтение к организации. Шлюз обращается к включённому провайдеру с его сохранённым ключом и возвращает отсортированный JSON-массив идентификаторов без дублей. Если провайдер не вернул ни одного ID модели, шлюз отвечает `[]`.
+
+Адаптер `openai-compatible` вызывает `GET {base_url}/models` с таймаутом, заданным в настройках провайдера. OpenAI перечисляет модели, доступные ключу. Поддержку Chat Completions для выбранной модели можно проверить в разделе «Проверка генерации». [Справка OpenAI](https://developers.openai.com/api/reference/resources/models/methods/list)
 
 ### Provider secrets
 

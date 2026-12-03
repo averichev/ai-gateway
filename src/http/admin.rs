@@ -1,7 +1,8 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
+    response::IntoResponse,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -16,6 +17,7 @@ use crate::{
         SaveProviderSecretRequestDto, TenantDto,
     },
     http::auth::{TenantPermission, require_admin, require_tenant_access, slugify},
+    providers::ProviderError,
     repositories::RepositoryError,
     security::{generate_gateway_client_token, hash_password, token_hash, token_prefix},
 };
@@ -212,6 +214,68 @@ pub async fn list_providers(
     Ok(Json(items))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/admin/tenants/{tenant_id}/providers/{provider_id}/models",
+    tag = "admin",
+    operation_id = "listProviderModels",
+    summary = "Получить модели провайдера",
+    description = "Запрашивает у провайдера модели, доступные с сохранённым ключом выбранной организации.",
+    params(("tenant_id" = Uuid, Path), ("provider_id" = Uuid, Path)),
+    security(("admin_session" = [])),
+    responses(
+        (status = 200, description = "Идентификаторы моделей", body = Vec<String>),
+        (status = 400, description = "Провайдер выключен или отсутствует API-ключ", body = crate::domain::ErrorResponseDto),
+        (status = 401, description = "Требуется авторизация", body = crate::domain::ErrorResponseDto),
+        (status = 403, description = "Нет доступа к организации", body = crate::domain::ErrorResponseDto),
+        (status = 404, description = "Провайдер не найден в организации", body = crate::domain::ErrorResponseDto),
+        (status = 500, description = "Ошибка конфигурации или хранилища", body = crate::domain::ErrorResponseDto),
+        (status = 502, description = "Ошибка вызова провайдера", body = crate::domain::ErrorResponseDto),
+        (status = 504, description = "Истёк таймаут провайдера", body = crate::domain::ErrorResponseDto),
+    )
+)]
+pub async fn list_provider_models(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, provider_id)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, AppHttpError> {
+    let principal = require_admin(&state, &headers).await?;
+    require_tenant_access(&state, &principal, tenant_id, TenantPermission::Read).await?;
+    let provider = state
+        .routes_repo
+        .get_provider_by_id(tenant_id, provider_id)
+        .await?
+        .ok_or_else(|| AppHttpError::not_found("Провайдер не найден"))?;
+    if !provider.is_enabled {
+        return Err(AppHttpError::bad_request(
+            "provider_disabled",
+            "Провайдер выключен",
+        ));
+    }
+    let adapter = state
+        .provider_registry
+        .get(&provider.kind)
+        .ok_or_else(|| ProviderError::UnsupportedKind(provider.kind.clone()))?;
+    let secret = state
+        .routes_repo
+        .get_provider_secret(tenant_id, provider_id)
+        .await?
+        .ok_or_else(|| {
+            AppHttpError::bad_request(
+                "provider_key_missing",
+                "Для загрузки моделей сохраните API-ключ в разделе «Провайдеры».",
+            )
+        })?;
+    let key = state
+        .secret_crypto
+        .provider_api_key(&secret)
+        .map_err(|_| ProviderError::ProviderSecretUnavailable(provider.code))?;
+    let models = adapter
+        .list_models(&provider.base_url, provider.timeout_ms, &key)
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(models)))
+}
+
 pub async fn save_provider(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -274,10 +338,10 @@ pub async fn save_provider_secret(
         .await
         .map_err(map_read_or_write_error)?;
 
-    let providers = state.routes_repo.list_providers(tenant_id).await?;
-    let provider = providers
-        .into_iter()
-        .find(|provider| provider.id == provider_id)
+    let provider = state
+        .routes_repo
+        .get_provider_by_id(tenant_id, provider_id)
+        .await?
         .ok_or_else(|| AppHttpError::not_found("Provider не найден"))?;
 
     Ok(Json(provider.into()))

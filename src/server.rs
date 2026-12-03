@@ -74,9 +74,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         generate_service,
         readiness_service: Arc::new(ReadinessService::new(
             routes_repo.clone(),
-            provider_registry,
+            provider_registry.clone(),
             secret_crypto.clone(),
         )),
+        provider_registry,
         auth_repo,
         routes_repo,
         requests_repo,

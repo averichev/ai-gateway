@@ -291,6 +291,14 @@ export async function fetchProviders(tenantId: string): Promise<ProviderItem[]> 
   return data
 }
 
+export async function fetchProviderModels(tenantId: string, providerId: string, signal: AbortSignal): Promise<string[]> {
+  const { data } = await adminApi.get<string[]>(`/tenants/${tenantId}/providers/${providerId}/models`, {
+    signal,
+    timeout: 0, // The gateway applies the provider's configured timeout.
+  })
+  return data
+}
+
 export async function saveProvider(
   tenantId: string,
   payload: {

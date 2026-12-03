@@ -23,7 +23,7 @@ use axum::{
     Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
-    routing::post,
+    routing::{get, post},
 };
 use base64::Engine;
 use reqwest::Client;
@@ -74,7 +74,7 @@ type Exchanges = Arc<Mutex<VecDeque<Exchange>>>;
 async fn upstream(
     State((exchanges, hits)): State<(Exchanges, Arc<AtomicUsize>)>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> (StatusCode, Json<Value>) {
     hits.fetch_add(1, Ordering::SeqCst);
     let exchange = exchanges
@@ -83,7 +83,11 @@ async fn upstream(
         .pop_front()
         .expect("unexpected upstream request");
     assert_eq!(headers["authorization"], format!("Bearer {}", exchange.key));
-    assert_eq!(body, exchange.request, "actual upstream HTTP payload");
+    assert_eq!(
+        body.map(|Json(body)| body).unwrap_or(Value::Null),
+        exchange.request,
+        "actual upstream HTTP payload"
+    );
     if exchange.delay_ms > 0 {
         tokio::time::sleep(std::time::Duration::from_millis(exchange.delay_ms)).await;
     }
@@ -108,6 +112,7 @@ impl Harness {
         let upstream = serve(
             Router::new()
                 .route("/v1/chat/completions", post(upstream))
+                .route("/v1/models", get(upstream))
                 .with_state((exchanges.clone(), upstream_hits.clone())),
         )
         .await;
@@ -191,13 +196,14 @@ impl Harness {
         let generate = GenerateService::new(
             routes.clone(),
             requests.clone(),
-            registry,
+            registry.clone(),
             crypto.clone(),
             previews,
         );
         let gateway = serve(build_app(AppState {
             generate_service: Arc::new(generate),
             readiness_service: Arc::new(readiness),
+            provider_registry: registry,
             auth_repo: auth,
             routes_repo: routes,
             requests_repo: requests,
@@ -974,6 +980,130 @@ async fn clearing_previews_preserves_history_and_supports_tenant_scope(pool: Tes
     assert_eq!(repo.clear_content_previews(None).await.unwrap(), 0);
     assert_eq!(h.history(h.tenants[0]).await.as_array().unwrap().len(), 1);
     assert_eq!(h.history(h.tenants[1]).await.as_array().unwrap().len(), 1);
+    h.assert_consumed();
+}
+
+async fn provider_models(
+    h: &Harness,
+    tenant: Uuid,
+    provider: Uuid,
+    token: &str,
+) -> (StatusCode, Value) {
+    let response = Client::new()
+        .get(format!(
+            "{}/api/admin/tenants/{tenant}/providers/{provider}/models",
+            h.gateway.url
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    (response.status(), response.json().await.unwrap())
+}
+
+#[sqlx::test(migrator = "TEST_MIGRATOR")]
+async fn model_list_uses_live_ids_and_the_selected_tenant_key(pool: TestPool) {
+    let h = Harness::new(pool).await;
+    let routes = RoutesRepository::new(h.pool.clone());
+    for (tenant, key, model) in [
+        (h.tenants[0], "secret-a", "ft:tenant-a"),
+        (h.tenants[1], "secret-b", "ft:tenant-b"),
+    ] {
+        let provider = routes
+            .get_provider_by_code(tenant, "mock")
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        h.expect(
+            Value::Null,
+            json!({"object":"list","data":[
+                {"id":model}, {"id":"another-model","owned_by":"org"}, {"id":model}, {"id":" "}
+            ]}),
+            StatusCode::OK,
+            key,
+        );
+        assert_eq!(
+            provider_models(&h, tenant, provider, "admin-session").await,
+            (StatusCode::OK, json!(["another-model", model]))
+        );
+        h.expect(Value::Null, json!({"data":[]}), StatusCode::OK, key);
+        assert_eq!(
+            provider_models(&h, tenant, provider, "admin-session").await,
+            (StatusCode::OK, json!([]))
+        );
+        assert_eq!(h.history(tenant).await, json!([]));
+    }
+    h.assert_consumed();
+}
+
+#[sqlx::test(migrator = "TEST_MIGRATOR")]
+async fn model_list_checks_tenant_access_and_sanitizes_provider_failures(pool: TestPool) {
+    let h = Harness::new(pool).await;
+    let tenant = h.tenants[0];
+    let provider = RoutesRepository::new(h.pool.clone())
+        .get_provider_by_code(tenant, "mock")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let auth = AuthRepository::new(h.pool.clone());
+    let viewer = auth
+        .create_user("catalog@test", "unused", Some(tenant), Some("viewer"))
+        .await
+        .unwrap();
+    auth.create_session(
+        viewer.id,
+        &token_hash("viewer"),
+        chrono::Utc::now() + chrono::Duration::hours(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        provider_models(&h, tenant, provider, "client-a").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        provider_models(&h, h.tenants[1], provider, "viewer")
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        provider_models(&h, h.tenants[1], provider, "admin-session")
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(h.upstream_hits.load(Ordering::SeqCst), 0);
+
+    for (status, payload, code) in [
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({"error":{"message":"secret-a"}}),
+            "provider_error",
+        ),
+        (
+            StatusCode::OK,
+            json!({"data":[{"unexpected":"secret-a"}]}),
+            "provider_invalid_response",
+        ),
+    ] {
+        h.expect(Value::Null, payload, status, "secret-a");
+        let (status, error) = provider_models(&h, tenant, provider, "viewer").await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(error["error"]["code"], code);
+        assert!(!error.to_string().contains("secret-a"));
+    }
+    sqlx::query("DELETE FROM provider_secrets WHERE provider_id = $1")
+        .bind(provider)
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    let (status, error) = provider_models(&h, tenant, provider, "viewer").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["error"]["code"], "provider_key_missing");
+    assert_eq!(h.upstream_hits.load(Ordering::SeqCst), 2);
     h.assert_consumed();
 }
 

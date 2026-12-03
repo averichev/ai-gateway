@@ -3,6 +3,7 @@ pub mod openai_compatible;
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
+use axum::http::StatusCode;
 use thiserror::Error;
 
 use crate::domain::{
@@ -18,6 +19,13 @@ pub trait ProviderAdapter: Send + Sync {
     /// Pure configuration validation; must never contact upstream.
     fn validate_config(&self, route: &ResolvedRouteRecord) -> Result<(), &'static str>;
 
+    async fn list_models(
+        &self,
+        base_url: &str,
+        timeout_ms: i32,
+        api_key: &str,
+    ) -> Result<Vec<String>, ProviderError>;
+
     async fn generate(
         &self,
         route: &ResolvedRouteRecord,
@@ -28,7 +36,7 @@ pub trait ProviderAdapter: Send + Sync {
 
 #[derive(Clone)]
 pub struct ProviderRegistry {
-    providers: HashMap<String, Arc<dyn ProviderAdapter>>,
+    providers: Arc<HashMap<String, Arc<dyn ProviderAdapter>>>,
 }
 
 impl ProviderRegistry {
@@ -38,7 +46,9 @@ impl ProviderRegistry {
             .map(|adapter| (adapter.kind().to_owned(), adapter))
             .collect();
 
-        Self { providers }
+        Self {
+            providers: Arc::new(providers),
+        }
     }
 
     pub fn get(&self, kind: &str) -> Option<Arc<dyn ProviderAdapter>> {
@@ -75,6 +85,20 @@ pub enum ProviderError {
 }
 
 impl ProviderError {
+    pub fn http_status(&self) -> StatusCode {
+        match self {
+            Self::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
+            Self::Upstream { .. } | Self::Transport(_) | Self::InvalidResponse { .. } => {
+                StatusCode::BAD_GATEWAY
+            }
+            Self::ToolCallingNotSupported => StatusCode::BAD_REQUEST,
+            Self::MissingProviderSecret(_)
+            | Self::ProviderSecretUnavailable(_)
+            | Self::UnsupportedKind(_)
+            | Self::InvalidConfiguration => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
     pub fn status_label(&self) -> &'static str {
         match self {
             Self::Timeout(_) => "provider_timeout",

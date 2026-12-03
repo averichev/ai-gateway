@@ -16,7 +16,7 @@ export interface ProviderCatalogItem {
   status: ProviderCatalogStatus
   statusText: string
   sourceUrl: string
-  models: ProviderCatalogModel[]
+  models?: ProviderCatalogModel[]
 }
 
 interface ProviderCatalogMatchInput {
@@ -37,49 +37,6 @@ export const PROVIDER_CATALOG: ProviderCatalogItem[] = [
     status: 'supported',
     statusText: 'Поддерживается текущим adapter',
     sourceUrl: 'https://developers.openai.com/api/docs/models',
-    models: [
-      {
-        id: 'gpt-5.5',
-        name: 'GPT-5.5',
-        note: 'флагманская модель',
-      },
-      {
-        id: 'gpt-5.4',
-        name: 'GPT-5.4',
-        note: 'сильная универсальная модель',
-      },
-      {
-        id: 'gpt-5.4-mini',
-        name: 'GPT-5.4 mini',
-        note: 'баланс цены и качества',
-        recommended: true,
-      },
-      {
-        id: 'gpt-5.4-nano',
-        name: 'GPT-5.4 nano',
-        note: 'низкая задержка и цена',
-      },
-      {
-        id: 'gpt-4.1',
-        name: 'GPT-4.1',
-        note: 'распространённая предыдущая серия',
-      },
-      {
-        id: 'gpt-4.1-mini',
-        name: 'GPT-4.1 mini',
-        note: 'дешёвый вариант предыдущей серии',
-      },
-      {
-        id: 'gpt-4o',
-        name: 'GPT-4o',
-        note: 'часто встречается в существующих интеграциях',
-      },
-      {
-        id: 'gpt-4o-mini',
-        name: 'GPT-4o mini',
-        note: 'часто встречается в существующих интеграциях',
-      },
-    ],
   },
   {
     code: 'deepseek',
@@ -187,10 +144,11 @@ export function matchProviderCatalog(
 }
 
 export function recommendedModelId(provider: ProviderCatalogItem): string {
+  const models = provider.models ?? []
   return (
-    provider.models.find((model) => model.recommended && !model.deprecated)?.id ??
-    provider.models.find((model) => !model.deprecated)?.id ??
-    provider.models[0]?.id ??
+    models.find((model) => model.recommended && !model.deprecated)?.id ??
+    models.find((model) => !model.deprecated)?.id ??
+    models[0]?.id ??
     ''
   )
 }

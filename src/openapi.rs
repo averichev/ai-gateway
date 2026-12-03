@@ -50,6 +50,7 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
     paths(
         generate::handle_generate,
         crate::app::healthcheck,
+        crate::http::admin::list_provider_models,
         crate::http::admin::model_route_readiness,
     ),
     components(
@@ -117,6 +118,7 @@ mod tests {
         for path in [
             "/health",
             "/api/v1/generate",
+            "/api/admin/tenants/{tenant_id}/providers/{provider_id}/models",
             "/api/admin/tenants/{tenant_id}/model-routes/{alias}/readiness",
         ] {
             assert!(paths.contains_key(path), "missing OpenAPI path: {path}");

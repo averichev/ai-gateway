@@ -1,7 +1,7 @@
 use std::{collections::HashSet, time::Duration};
 
 use async_trait::async_trait;
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -31,36 +31,61 @@ impl OpenAiCompatibleProvider {
         Ok(Self { client })
     }
 
-    async fn send_chat_completion(
+    fn request(
         &self,
-        route: &ResolvedRouteRecord,
+        method: Method,
+        base_url: &str,
+        path: &str,
+        timeout_ms: i32,
         api_key: &str,
-        payload: &OpenAiRequestPayload<'_>,
-    ) -> Result<(StatusCode, String), ProviderError> {
-        let url = format!(
-            "{}/chat/completions",
-            route.provider_base_url.trim_end_matches('/')
-        );
-        let mut response = self
-            .client
-            .post(url)
-            .bearer_auth(api_key)
-            .timeout(Duration::from_millis(route.provider_timeout_ms as u64))
-            .json(payload)
-            .send()
-            .await
-            .map_err(map_transport_error)?;
-        let status = response.status();
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(map_transport_error)? {
-            if body.len() + chunk.len() > MAX_UPSTREAM_BODY_BYTES {
-                return Err(invalid_response("response exceeds 4 MiB", None));
-            }
-            body.extend_from_slice(&chunk);
+    ) -> Result<RequestBuilder, ProviderError> {
+        if timeout_ms <= 0 || validate_base_url(base_url).is_err() {
+            return Err(ProviderError::InvalidConfiguration);
         }
-        let body =
-            String::from_utf8(body).map_err(|_| invalid_response("response is not UTF-8", None))?;
-        Ok((status, body))
+        let url = format!("{}/{path}", base_url.trim_end_matches('/'));
+        Ok(self
+            .client
+            .request(method, url)
+            .bearer_auth(api_key)
+            .timeout(Duration::from_millis(timeout_ms as u64)))
+    }
+}
+
+fn validate_base_url(base_url: &str) -> Result<(), &'static str> {
+    let url = reqwest::Url::parse(base_url)
+        .map_err(|_| "Укажите корректный HTTP(S) base URL провайдера")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("Base URL должен использовать HTTP(S), без credentials, query и fragment");
+    }
+    Ok(())
+}
+
+async fn send_request(request: RequestBuilder) -> Result<(StatusCode, String), ProviderError> {
+    let mut response = request.send().await.map_err(map_transport_error)?;
+    let status = response.status();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(map_transport_error)? {
+        if body.len() + chunk.len() > MAX_UPSTREAM_BODY_BYTES {
+            return Err(invalid_response("response exceeds 4 MiB", None));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let body =
+        String::from_utf8(body).map_err(|_| invalid_response("response is not UTF-8", None))?;
+    Ok((status, body))
+}
+
+fn upstream_error(status: StatusCode) -> ProviderError {
+    // Upstreams may echo arguments or credentials in their errors.
+    ProviderError::Upstream {
+        status: Some(status.as_u16()),
+        message: format!("HTTP {} from upstream", status.as_u16()),
     }
 }
 
@@ -71,18 +96,32 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
     }
 
     fn validate_config(&self, route: &ResolvedRouteRecord) -> Result<(), &'static str> {
-        let url = reqwest::Url::parse(&route.provider_base_url)
-            .map_err(|_| "Укажите корректный HTTP(S) base URL провайдера")?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err("Base URL должен использовать HTTP(S), без credentials, query и fragment");
+        validate_base_url(&route.provider_base_url)
+    }
+
+    async fn list_models(
+        &self,
+        base_url: &str,
+        timeout_ms: i32,
+        api_key: &str,
+    ) -> Result<Vec<String>, ProviderError> {
+        let request = self.request(Method::GET, base_url, "models", timeout_ms, api_key)?;
+        let (status, body) = send_request(request).await?;
+        if !status.is_success() {
+            return Err(upstream_error(status));
         }
-        Ok(())
+        let list: OpenAiModelList = serde_json::from_str(&body)
+            .map_err(|_| invalid_response("malformed model list", None))?;
+        let mut ids: Vec<_> = list
+            .data
+            .iter()
+            .map(|model| model.id.trim())
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(ids)
     }
 
     async fn generate(
@@ -91,23 +130,23 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
         request: &GenerateRequestDto,
         api_key: &str,
     ) -> Result<ProviderGenerateResult, ProviderError> {
-        if route.provider_timeout_ms <= 0
-            || route.external_model.trim().is_empty()
-            || self.validate_config(route).is_err()
-        {
+        if route.external_model.trim().is_empty() {
             return Err(ProviderError::InvalidConfiguration);
         }
+        let upstream = self.request(
+            Method::POST,
+            &route.provider_base_url,
+            "chat/completions",
+            route.provider_timeout_ms,
+            api_key,
+        )?;
         let payload = OpenAiRequestPayload::from_generate_request(route, request);
-        let (status, body) = self.send_chat_completion(route, api_key, &payload).await?;
+        let (status, body) = send_request(upstream.json(&payload)).await?;
         if !status.is_success() {
             if request.uses_tools() && is_tool_calling_unsupported(status, &body) {
                 return Err(ProviderError::ToolCallingNotSupported);
             }
-            // Upstreams may echo arguments or credentials in their errors.
-            return Err(ProviderError::Upstream {
-                status: Some(status.as_u16()),
-                message: format!("HTTP {} from upstream", status.as_u16()),
-            });
+            return Err(upstream_error(status));
         }
         let parsed: OpenAiResponsePayload = serde_json::from_str(&body).map_err(|_| {
             // Keep reported usage even when a malformed choice cannot decode.
@@ -119,6 +158,16 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
         })?;
         normalize_response(parsed, request)
     }
+}
+
+#[derive(Deserialize)]
+struct OpenAiModelList {
+    data: Vec<OpenAiModel>,
+}
+
+#[derive(Deserialize)]
+struct OpenAiModel {
+    id: String,
 }
 
 fn invalid_response(message: &str, usage: Option<TokenUsageDto>) -> ProviderError {

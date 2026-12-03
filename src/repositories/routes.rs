@@ -11,6 +11,16 @@ use crate::{
 
 use super::{Database, RepositoryError};
 
+const TENANT_PROVIDERS: &str = r#"
+    SELECT p.id, p.tenant_id, p.code, p.kind, p.base_url,
+           EXISTS (
+               SELECT 1 FROM provider_secrets ps WHERE ps.provider_id = p.id
+           ) AS api_key_configured,
+           p.is_enabled, p.timeout_ms, p.created_at, p.updated_at
+    FROM providers p
+    WHERE p.tenant_id = $1
+"#;
+
 #[derive(Clone)]
 pub struct RoutesRepository {
     pool: Database,
@@ -97,32 +107,12 @@ impl RoutesRepository {
         &self,
         tenant_id: Uuid,
     ) -> Result<Vec<ProviderConfigRecord>, RepositoryError> {
+        let query = format!("{TENANT_PROVIDERS} ORDER BY p.code ASC");
         let items = with_pool!(&self.pool, |pool| {
-            query_as::<_, ProviderConfigRecord>(
-                r#"
-                SELECT
-                    p.id,
-                    p.tenant_id,
-                    p.code,
-                    p.kind,
-                    p.base_url,
-                    EXISTS (
-                        SELECT 1
-                        FROM provider_secrets ps
-                        WHERE ps.provider_id = p.id
-                    ) AS api_key_configured,
-                    p.is_enabled,
-                    p.timeout_ms,
-                    p.created_at,
-                    p.updated_at
-                FROM providers p
-                WHERE p.tenant_id = $1
-                ORDER BY p.code ASC
-                "#,
-            )
-            .bind(tenant_id)
-            .fetch_all(pool)
-            .await
+            query_as::<_, ProviderConfigRecord>(&query)
+                .bind(tenant_id)
+                .fetch_all(pool)
+                .await
         })?;
 
         Ok(items)
@@ -312,34 +302,30 @@ impl RoutesRepository {
         tenant_id: Uuid,
         code: &str,
     ) -> Result<Option<ProviderConfigRecord>, RepositoryError> {
+        let query = format!("{TENANT_PROVIDERS} AND p.code = $2");
         let item = with_pool!(&self.pool, |pool| {
-            query_as::<_, ProviderConfigRecord>(
-                r#"
-                SELECT
-                    p.id,
-                    p.tenant_id,
-                    p.code,
-                    p.kind,
-                    p.base_url,
-                    EXISTS (
-                        SELECT 1
-                        FROM provider_secrets ps
-                        WHERE ps.provider_id = p.id
-                    ) AS api_key_configured,
-                    p.is_enabled,
-                    p.timeout_ms,
-                    p.created_at,
-                    p.updated_at
-                FROM providers p
-                WHERE p.tenant_id = $1
-                  AND p.code = $2
-                LIMIT 1
-                "#,
-            )
-            .bind(tenant_id)
-            .bind(code)
-            .fetch_optional(pool)
-            .await
+            query_as::<_, ProviderConfigRecord>(&query)
+                .bind(tenant_id)
+                .bind(code)
+                .fetch_optional(pool)
+                .await
+        })?;
+
+        Ok(item)
+    }
+
+    pub async fn get_provider_by_id(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<ProviderConfigRecord>, RepositoryError> {
+        let query = format!("{TENANT_PROVIDERS} AND p.id = $2");
+        let item = with_pool!(&self.pool, |pool| {
+            query_as::<_, ProviderConfigRecord>(&query)
+                .bind(tenant_id)
+                .bind(id)
+                .fetch_optional(pool)
+                .await
         })?;
 
         Ok(item)

@@ -22,6 +22,7 @@ import { useAuth } from '../auth'
 import HelpDrawer from '../components/HelpDrawer.vue'
 import {
   fetchModelRoutes,
+  fetchProviderModels,
   fetchProviders,
   fetchRouteReadiness,
   formatApiError,
@@ -33,7 +34,6 @@ import {
 } from '../api'
 import { enabledSeverity, formatEnabled } from '../display'
 import {
-  PROVIDER_CATALOG_LAST_REVIEWED,
   formatModelOptionLabel,
   matchProviderCatalog,
   recommendedModelId,
@@ -94,17 +94,24 @@ const selectedProvider = computed(
   () => providers.value.find((provider) => provider.code === form.value.provider_code) ?? null,
 )
 const selectedProviderCatalog = computed(() => matchProviderCatalog(selectedProvider.value))
+const modelListProvider = computed(() => {
+  const provider = selectedProvider.value
+  if (!dialogVisible.value || !provider || provider.tenant_id !== activeTenantId.value) return null
+  if (provider.kind === 'openai-compatible' && !selectedProviderCatalog.value?.models) return provider
+  return null
+})
+const providerModelIds = ref<string[]>([])
+const modelsLoading = ref(false)
+const modelsError = ref('')
+const modelRefresh = ref(0)
 const modelOptions = computed(() => {
-  const catalogProvider = selectedProviderCatalog.value
-
-  if (!catalogProvider) {
-    return []
+  if (modelListProvider.value) {
+    return providerModelIds.value.map((id) => ({ label: id, value: id }))
   }
-
-  return catalogProvider.models.map((model) => ({
+  const models = selectedProviderCatalog.value?.models ?? []
+  return models.map((model) => ({
     label: formatModelOptionLabel(model),
     value: model.id,
-    name: model.name,
     note: model.note,
     deprecated: Boolean(model.deprecated),
   }))
@@ -113,19 +120,22 @@ const hasModelCatalog = computed(() => modelOptions.value.length > 0)
 const modelCatalogWarning = computed(() => {
   const catalogProvider = selectedProviderCatalog.value
 
+  if (modelListProvider.value) {
+    if (modelsError.value) return modelsError.value
+    return !modelsLoading.value && !providerModelIds.value.length
+      ? 'Провайдер вернул пустой список моделей.'
+      : ''
+  }
+
   if (!selectedProvider.value) {
     return ''
   }
 
-  if (!catalogProvider) {
-    return 'Для выбранного провайдера нет встроенного списка моделей. Введите внешнее имя вручную.'
-  }
-
-  if (catalogProvider.status === 'planned') {
+  if (catalogProvider?.status === 'planned') {
     return `${catalogProvider.name} пока показан справочно: для него нужен отдельный backend adapter.`
   }
 
-  return ''
+  return hasModelCatalog.value ? '' : 'Введите внешнее имя модели вручную.'
 })
 const canSubmit = computed(() => Boolean(form.value.alias.trim() && form.value.provider_code.trim() && form.value.external_model.trim()))
 const routeContextMenuItems = computed<MenuItem[]>(() => [
@@ -171,10 +181,11 @@ async function checkReadiness(route: ModelRouteItem) {
 }
 
 async function loadModelRoutes() {
+  const tenantId = activeTenantId.value
   loading.value = true
   errorMessage.value = ''
 
-  if (!activeTenantId.value) {
+  if (!tenantId) {
     items.value = []
     providers.value = []
     loading.value = false
@@ -183,15 +194,18 @@ async function loadModelRoutes() {
 
   try {
     const [routesResult, providersResult] = await Promise.all([
-      fetchModelRoutes(activeTenantId.value),
-      fetchProviders(activeTenantId.value),
+      fetchModelRoutes(tenantId),
+      fetchProviders(tenantId),
     ])
+    if (tenantId !== activeTenantId.value) return
     items.value = routesResult
     providers.value = providersResult
   } catch (error) {
-    errorMessage.value = formatApiError(error, 'Не удалось загрузить маршруты моделей')
+    if (tenantId === activeTenantId.value) {
+      errorMessage.value = formatApiError(error, 'Не удалось загрузить маршруты моделей')
+    }
   } finally {
-    loading.value = false
+    if (tenantId === activeTenantId.value) loading.value = false
   }
 }
 
@@ -273,13 +287,37 @@ async function submitRoute() {
 }
 
 onMounted(loadModelRoutes)
-watch(activeTenantId, loadModelRoutes)
 watch(activeTenantId, () => {
+  dialogVisible.value = false
+  contextMenuSelection.value = null
+  providers.value = []
+  items.value = []
+  void loadModelRoutes()
   readinessRun++
   readinessVisible.value = false
   readinessLoading.value = false
   readiness.value = null
   readinessRoute.value = null
+})
+
+watch([modelListProvider, modelRefresh], async ([provider], _, onCleanup) => {
+  providerModelIds.value = []
+  modelsError.value = ''
+  modelsLoading.value = Boolean(provider)
+  if (!provider) return
+
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const ids = await fetchProviderModels(provider.tenant_id, provider.id, controller.signal)
+    if (!controller.signal.aborted) providerModelIds.value = ids
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      modelsError.value = formatApiError(error, 'Не удалось загрузить список моделей')
+    }
+  } finally {
+    if (!controller.signal.aborted) modelsLoading.value = false
+  }
 })
 </script>
 
@@ -298,7 +336,7 @@ watch(activeTenantId, () => {
           <template #end>
             <div class="flex flex-wrap gap-3">
               <Button label="Справка" icon="pi pi-question-circle" severity="secondary" outlined @click="helpVisible = true" />
-              <Button label="Создать" icon="pi pi-plus" :disabled="!canWriteActiveTenant" @click="openCreateDialog" />
+              <Button label="Создать" icon="pi pi-plus" :disabled="loading || !canWriteActiveTenant" @click="openCreateDialog" />
               <Button label="Обновить" icon="pi pi-refresh" severity="secondary" @click="loadModelRoutes" />
             </div>
           </template>
@@ -408,7 +446,7 @@ watch(activeTenantId, () => {
       <div class="field">
         <label for="routeProvider">Провайдер</label>
         <Select
-          id="routeProvider"
+          input-id="routeProvider"
           v-model="form.provider_code"
           :options="providerOptions"
           option-label="label"
@@ -424,17 +462,32 @@ watch(activeTenantId, () => {
         </p>
       </div>
       <div class="field">
-        <label for="routeExternalModel">Внешняя модель</label>
+        <div class="flex items-center justify-between">
+          <label for="routeExternalModel">Внешняя модель</label>
+          <Button
+            v-if="modelListProvider"
+            type="button"
+            label="Обновить список"
+            icon="pi pi-refresh"
+            size="small"
+            severity="secondary"
+            text
+            :disabled="modelsLoading"
+            @click="modelRefresh++"
+          />
+        </div>
         <Select
-          id="routeExternalModel"
+          input-id="routeExternalModel"
           v-model="form.external_model"
           :options="modelOptions"
           option-label="label"
           option-value="value"
           editable
           filter
+          reset-filter-on-hide
+          :loading="modelsLoading"
           aria-describedby="routeExternalModelHelp"
-          :placeholder="hasModelCatalog ? 'Выберите модель' : 'Введите модель вручную'"
+          :placeholder="modelsLoading ? 'Загрузка моделей…' : hasModelCatalog ? 'Выберите модель' : 'Введите модель вручную'"
         >
           <template #option="{ option }">
             <div class="catalog-option">
@@ -446,9 +499,12 @@ watch(activeTenantId, () => {
             </div>
           </template>
         </Select>
-        <p id="routeExternalModelHelp" class="field-help">
-          Точное имя модели у выбранного провайдера. Список зависит от провайдера, но поле
-          остаётся редактируемым для новых моделей и совместимых proxy.
+        <p v-if="modelListProvider" id="routeExternalModelHelp" class="field-help">
+          Список запрашивается с API-ключом этого подключения. Для генерации выберите модель
+          с поддержкой Chat Completions. ID модели можно ввести вручную.
+        </p>
+        <p v-else id="routeExternalModelHelp" class="field-help">
+          Выберите модель из списка или введите её точное имя у провайдера.
         </p>
       </div>
       <Message
@@ -505,7 +561,7 @@ watch(activeTenantId, () => {
         </div>
         <div>
           <dt>Внешняя модель</dt>
-          <dd>Точное имя модели у провайдера. Для известных провайдеров поле показывает список, сверенный с публичной документацией на <span class="code-value">{{ PROVIDER_CATALOG_LAST_REVIEWED }}</span>.</dd>
+          <dd>Для OpenAI шлюз запрашивает список с ключом выбранного подключения. Совместимость модели с Chat Completions можно проверить в разделе «Проверка генерации».</dd>
         </div>
         <div>
           <dt>Включён</dt>
@@ -518,7 +574,7 @@ watch(activeTenantId, () => {
       <h5>Пример заполнения</h5>
       <pre class="preview-surface help-example">Алиас: smart-default
 Провайдер: openai
-Внешняя модель: gpt-4o-mini
+Внешняя модель: ID из списка OpenAI
 Включён: да</pre>
     </section>
 

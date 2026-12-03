@@ -307,17 +307,7 @@ impl GenerateService {
         let gateway_client_id = context.gateway_client_id;
         let prompt_preview = context.prompt_preview.clone();
         let latency_ms = context.started_at.elapsed().as_millis() as i64;
-        let status_code = match error {
-            ProviderError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
-            ProviderError::Upstream { .. }
-            | ProviderError::Transport(_)
-            | ProviderError::InvalidResponse { .. } => StatusCode::BAD_GATEWAY,
-            ProviderError::ToolCallingNotSupported => StatusCode::BAD_REQUEST,
-            ProviderError::MissingProviderSecret(_)
-            | ProviderError::ProviderSecretUnavailable(_)
-            | ProviderError::UnsupportedKind(_)
-            | ProviderError::InvalidConfiguration => StatusCode::INTERNAL_SERVER_ERROR,
-        };
+        let status_code = error.http_status();
 
         let client_code = error.client_code().to_owned();
         let client_message = error.client_message();

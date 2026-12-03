@@ -451,8 +451,9 @@ watch(activeTenantId, loadProviders)
     <section>
       <h5>Встроенный список</h5>
       <p>
-        Список провайдеров и моделей сверяется с публичной документацией. Последняя проверка:
+        Справочник провайдеров сверен с публичной документацией
         <span class="code-value">{{ PROVIDER_CATALOG_LAST_REVIEWED }}</span>.
+        Список моделей OpenAI шлюз загружает при настройке маршрута с ключом выбранного подключения.
       </p>
       <dl class="help-list">
         <div v-for="provider in PROVIDER_CATALOG" :key="provider.code">

@@ -3,6 +3,7 @@ WORKDIR /app/admin
 COPY admin/package.json admin/package-lock.json ./
 RUN npm ci
 COPY admin/ ./
+COPY assets/ /app/assets/
 RUN npm run build
 
 FROM rust:1.91-bookworm AS backend-build

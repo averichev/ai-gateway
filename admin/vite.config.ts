@@ -7,6 +7,7 @@ export default defineConfig(({ mode }) => {
   const { PORT, APP_PORT } = loadEnv(mode, gatewayDir, ['PORT', 'APP_PORT'])
   return {
     plugins: [vue()],
+    publicDir: '../assets',
     server: {
       host: '0.0.0.0',
       port: 5173,

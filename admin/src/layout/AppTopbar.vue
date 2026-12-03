@@ -4,6 +4,7 @@ import Select from 'primevue/select'
 import { useRouter } from 'vue-router'
 
 import { useAuth } from '../auth'
+import AppLogo from '../components/AppLogo.vue'
 import { useLayout } from './composables/layout'
 
 const { toggleMenu, toggleDarkMode, isDarkTheme } = useLayout()
@@ -23,9 +24,8 @@ function signOut() {
         <i class="pi pi-bars" />
       </button>
 
-      <RouterLink to="/" class="layout-topbar-logo" aria-label="AI Gateway">
-        <i class="pi pi-bolt" />
-        <span>AI Gateway</span>
+      <RouterLink to="/" class="layout-topbar-logo">
+        <AppLogo compact-on-mobile />
       </RouterLink>
     </div>
 
@@ -40,7 +40,7 @@ function signOut() {
         @update:model-value="setActiveTenant"
       />
 
-      <div v-if="user" class="layout-topbar-context">
+      <div v-if="user" class="layout-topbar-context" :title="user.email">
         <i class="pi pi-user" />
         <span>{{ user.email }}</span>
       </div>

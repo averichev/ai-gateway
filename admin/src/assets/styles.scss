@@ -5,6 +5,18 @@
   box-sizing: border-box;
 }
 
+.layout-topbar {
+  column-gap: 0.75rem;
+}
+
+.layout-topbar-actions {
+  min-width: 0;
+}
+
+.layout-topbar-actions > button {
+  flex-shrink: 0;
+}
+
 .layout-topbar button {
   border: 0;
   background: transparent;
@@ -12,28 +24,29 @@
   padding: 0;
 }
 
-.layout-topbar-logo i {
-  width: 3rem;
-  height: 3rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--primary-color);
-  color: var(--primary-contrast-color);
-  font-size: 1.35rem;
+.app-logo,
+.app-logo img {
+  display: block;
 }
 
-.layout-topbar-logo span {
-  letter-spacing: 0;
+.app-logo img {
+  width: auto;
+  height: 2.25rem;
 }
 
 .layout-topbar-context {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 0.5rem;
   color: var(--text-color-secondary);
   font-size: 0.95rem;
+}
+
+.layout-topbar-context span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tenant-select {
@@ -389,24 +402,13 @@
 }
 
 .auth-logo {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
   margin-bottom: 2rem;
-  color: var(--text-color);
-  font-size: 1.35rem;
-  font-weight: 700;
 }
 
-.auth-logo i {
-  width: 3rem;
-  height: 3rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--primary-color);
-  color: var(--primary-contrast-color);
+.auth-logo img {
+  width: 14.5rem;
+  max-width: 100%;
+  height: auto;
 }
 
 .auth-loading {
@@ -474,6 +476,10 @@
   .layout-topbar {
     padding-right: 1rem;
     padding-left: 1rem;
+
+    .layout-topbar-actions {
+      gap: 0.5rem;
+    }
   }
 
   .admin-section-header {

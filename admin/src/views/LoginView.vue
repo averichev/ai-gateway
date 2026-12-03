@@ -9,6 +9,7 @@ import ProgressSpinner from 'primevue/progressspinner'
 
 import { fetchBootstrapStatus, formatApiError } from '../api'
 import { useAuth } from '../auth'
+import AppLogo from '../components/AppLogo.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -67,10 +68,7 @@ onMounted(loadBootstrapStatus)
 <template>
   <div class="auth-page">
     <div class="auth-panel">
-      <div class="auth-logo">
-        <i class="pi pi-bolt" />
-        <span>AI Gateway</span>
-      </div>
+      <AppLogo class="auth-logo" />
 
       <div v-if="loading" class="empty-state auth-loading">
         <ProgressSpinner stroke-width="4" />

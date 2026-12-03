@@ -43,6 +43,17 @@ impl Database {
         Self::connect(url, false).await
     }
 
+    pub(crate) async fn has_encrypted_secrets(&self) -> Result<bool, sqlx::Error> {
+        with_pool!(self, |pool| {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM provider_secrets)
+                     OR EXISTS (SELECT 1 FROM tenant_openai_budgets)",
+            )
+            .fetch_one(pool)
+            .await
+        })
+    }
+
     async fn connect(url: &str, create_if_missing: bool) -> Result<Self, &'static str> {
         if url.starts_with("sqlite:") {
             let mut options = url

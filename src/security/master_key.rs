@@ -17,14 +17,14 @@ pub(crate) enum KeyFileError {
     #[error("cannot use {FILE_NAME} in the working directory: {0}")]
     Io(#[from] io::Error),
     #[error(
-        "encrypted provider secrets already exist. Restore {FILE_NAME} in the working directory or set the original GATEWAY_MASTER_KEY"
+        "encrypted secrets already exist. Restore {FILE_NAME} in the working directory or set the original GATEWAY_MASTER_KEY"
     )]
     MissingForStoredSecrets,
 }
 
 pub(crate) fn load_or_create(
     directory: &Path,
-    has_provider_secrets: bool,
+    has_secrets: bool,
 ) -> Result<SecretCrypto, KeyFileError> {
     let path = directory.join(FILE_NAME);
     match read_key(&path) {
@@ -32,7 +32,7 @@ pub(crate) fn load_or_create(
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    if has_provider_secrets {
+    if has_secrets {
         return Err(KeyFileError::MissingForStoredSecrets);
     }
 

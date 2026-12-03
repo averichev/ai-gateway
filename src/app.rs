@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::{
     domain::{ErrorBodyDto, ErrorResponseDto, HealthResponseDto},
-    http::{admin, auth, generate, updates},
+    http::{admin, auth, budget, generate, updates},
     openapi::ApiDoc,
     providers::{ProviderError, ProviderRegistry},
     repositories::{AuthRepository, RepositoryError, RequestsRepository, RoutesRepository},
@@ -35,6 +35,7 @@ const HEALTHCHECK_DESCRIPTION: &str = r#"Проверяет, что HTTP-сер�
 
 #[derive(Clone)]
 pub struct AppState {
+    pub openai_budget: Arc<crate::usecases::openai_budget::OpenAiBudget>,
     pub generate_service: Arc<GenerateService>,
     pub readiness_service: Arc<ReadinessService>,
     pub provider_registry: ProviderRegistry,
@@ -58,6 +59,13 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/auth/register", post(auth::bootstrap_register))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/me", get(auth::me))
+        .route("/api/v1/budget/openai", get(budget::summary))
+        .route(
+            "/api/admin/tenants/{tenant_id}/budget/openai",
+            get(budget::settings)
+                .put(budget::save)
+                .delete(budget::remove),
+        )
         .route(
             "/api/v1/generate",
             post(generate::handle_generate).layer(DefaultBodyLimit::max(

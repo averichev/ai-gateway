@@ -253,6 +253,20 @@ export async function fetchTenants(): Promise<TenantItem[]> {
   return data
 }
 
+export async function fetchBudgetProject(tenantId: string): Promise<string | null> {
+  const { data } = await adminApi.get<{ project_id: string | null }>(`/tenants/${tenantId}/budget/openai`)
+  return data.project_id
+}
+
+export async function saveBudgetProject(tenantId: string, projectId: string | null, adminKey?: string) {
+  const path = `/tenants/${tenantId}/budget/openai`
+  if (projectId === null) {
+    await adminApi.delete(path)
+  } else {
+    await adminApi.put(path, { project_id: projectId, admin_api_key: adminKey })
+  }
+}
+
 export async function createTenant(payload: { name: string; slug?: string }): Promise<TenantItem> {
   const { data } = await adminApi.post<TenantItem>('/tenants', payload)
   return data

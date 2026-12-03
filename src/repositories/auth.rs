@@ -11,7 +11,7 @@ use super::{Database, RepositoryError};
 
 #[derive(Clone)]
 pub struct AuthRepository {
-    pool: Database,
+    pub(super) pool: Database,
 }
 
 impl AuthRepository {

@@ -201,6 +201,9 @@ impl Harness {
             previews,
         );
         let gateway = serve(build_app(AppState {
+            openai_budget: Arc::new(
+                ai_gateway::usecases::openai_budget::OpenAiBudget::new().unwrap(),
+            ),
             generate_service: Arc::new(generate),
             readiness_service: Arc::new(readiness),
             provider_registry: registry,
@@ -1226,6 +1229,9 @@ async fn readiness_rejects_invalid_parameters_adapter_timeout_and_unreadable_key
     }
     assert_eq!(h.upstream_hits.load(Ordering::SeqCst), 0);
 }
+
+#[path = "tool_calling/budget.rs"]
+mod budget;
 
 #[sqlx::test(migrator = "TEST_MIGRATOR")]
 async fn readiness_authorizes_before_revealing_route_or_tenant(pool: TestPool) {

@@ -11,7 +11,7 @@ use crate::{
     app::{AppHttpError, AppState},
     domain::{
         AuthResponseDto, BootstrapRegisterRequestDto, BootstrapStatusDto, CurrentUserDto,
-        LoginRequestDto, TenantDto, TenantRecord,
+        GatewayClientAuthRecord, LoginRequestDto, TenantDto, TenantRecord,
     },
     repositories::RepositoryError,
     security::{generate_admin_session_token, hash_password, token_hash, verify_password},
@@ -192,6 +192,22 @@ pub async fn require_tenant_access(
     }
 
     Ok(access.role)
+}
+
+pub(super) async fn require_gateway_client(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<GatewayClientAuthRecord, AppHttpError> {
+    let token = bearer_token(headers)?;
+    let client = state
+        .auth_repo
+        .authenticate_gateway_client(&token_hash(&token))
+        .await?
+        .ok_or_else(|| AppHttpError::unauthorized("Неизвестный gateway client token"))?;
+    if !client.is_enabled {
+        return Err(AppHttpError::forbidden("Gateway client token отключен"));
+    }
+    Ok(client)
 }
 
 pub fn bearer_token(headers: &HeaderMap) -> Result<String, AppHttpError> {

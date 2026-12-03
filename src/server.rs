@@ -43,11 +43,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let secret_crypto = match configured_key {
         Some(key) => key,
         None => {
-            let has_provider_secrets = routes_repo
-                .has_provider_secrets()
+            let has_secrets = pool
+                .has_encrypted_secrets()
                 .await
-                .map_err(|_| "provider_secrets_storage_failed")?;
-            master_key::load_or_create(Path::new("."), has_provider_secrets)?
+                .map_err(|_| "secrets_storage_failed")?;
+            master_key::load_or_create(Path::new("."), has_secrets)?
         }
     };
     seed_defaults(&pool, &config)
@@ -71,6 +71,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     ));
 
     let state = AppState {
+        openai_budget: Arc::new(crate::usecases::openai_budget::OpenAiBudget::new()?),
         generate_service,
         readiness_service: Arc::new(ReadinessService::new(
             routes_repo.clone(),

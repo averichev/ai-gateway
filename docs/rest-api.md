@@ -9,9 +9,24 @@
 
 - Все клиентские приложения ходят только в gateway.
 - Внешние форматы OpenAI/Anthropic/Gemini не являются публичным контрактом gateway.
-- Основной продуктовый endpoint MVP только один: `POST /api/v1/generate`.
-- Клиентский endpoint требует `Authorization: Bearer <gateway-client-token>`.
+- Запросы к `/api/v1/generate` и `/api/v1/budget/openai` требуют `Authorization: Bearer <gateway-client-token>`.
 - Admin API требует admin session token из `POST /api/auth/login`.
+
+## GET `/api/v1/budget/openai`
+
+Возвращает остаток месячного бюджета OpenAI-проекта организации машинного токена.
+Ответ имеет вид `{"available":true,"remaining_percent":72}` или `{"available":false}`.
+Процент может быть дробным. Нулевой остаток передаётся числом `0`.
+Шлюз учитывает расходы всех приложений проекта с начала месяца UTC. Сводка обновляется по запросу раз в пять минут.
+
+В разделе «Организации» владелец или администратор организации открывает «Бюджет OpenAI» и вводит
+ID проекта и отдельный OpenAI Admin API key. Ключу нужен доступ на чтение лимита проекта и расходов организации.
+Сумму лимита администратор задаёт в панели OpenAI.
+
+Этой настройке соответствует `/api/admin/tenants/{tenant_id}/budget/openai`.
+`GET` возвращает `project_id` или `null` в одноимённом поле. `PUT` принимает `project_id` и
+`admin_api_key`. При изменении проекта сохранённый ключ можно оставить, опустив поле
+`admin_api_key`. `DELETE` удаляет привязку и зашифрованный ключ.
 
 ## POST `/api/v1/generate`
 

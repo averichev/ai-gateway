@@ -15,6 +15,7 @@ import Toolbar from 'primevue/toolbar'
 import { useAuth } from '../auth'
 import { createTenant, formatApiError, formatDateTime, type TenantItem } from '../api'
 import { formatTenantRole } from '../display'
+import OpenAiBudgetDialog from '../components/OpenAiBudgetDialog.vue'
 
 const { user, tenants, activeTenantId, setActiveTenant, reloadTenants } = useAuth()
 const loading = ref(false)
@@ -23,6 +24,7 @@ const errorMessage = ref('')
 const dialogVisible = ref(false)
 const tenantName = ref('')
 const tenantSlug = ref('')
+const budgetTenant = ref<TenantItem | null>(null)
 const filters = ref({
   global: { value: null as string | null, matchMode: FilterMatchMode.CONTAINS },
 })
@@ -154,12 +156,16 @@ onMounted(loadTenants)
                 :outlined="data.id !== activeTenantId"
                 @click="setActiveTenant(data.id)"
               />
+              <Button v-if="data.role === 'owner' || data.role === 'tenant_admin'"
+                label="Бюджет OpenAI" severity="secondary" text @click="budgetTenant = data" />
             </template>
           </Column>
         </DataTable>
       </div>
     </div>
   </div>
+
+  <OpenAiBudgetDialog v-if="budgetTenant" :key="budgetTenant.id" :tenant="budgetTenant" @close="budgetTenant = null" />
 
   <Dialog v-model:visible="dialogVisible" modal header="Организация" class="admin-dialog">
     <form class="admin-form" @submit.prevent="submitTenant">

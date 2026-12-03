@@ -7,8 +7,7 @@ use axum::{
 use crate::{
     app::{AppHttpError, AppState},
     domain::{GenerateRequestDto, GenerateResponseDto},
-    http::auth::bearer_token,
-    security::token_hash,
+    http::auth::require_gateway_client,
 };
 
 const GENERATE_DESCRIPTION: &str = r#"Основной клиентский endpoint gateway.
@@ -152,16 +151,7 @@ pub async fn handle_generate(
     payload: Result<Json<GenerateRequestDto>, JsonRejection>,
 ) -> Result<Json<GenerateResponseDto>, AppHttpError> {
     let Json(payload) = payload.map_err(generation_json_error)?;
-    let token = bearer_token(&headers)?;
-    let client = state
-        .auth_repo
-        .authenticate_gateway_client(&token_hash(&token))
-        .await?
-        .ok_or_else(|| AppHttpError::unauthorized("Неизвестный gateway client token"))?;
-
-    if !client.is_enabled {
-        return Err(AppHttpError::forbidden("Gateway client token отключен"));
-    }
+    let client = require_gateway_client(&state, &headers).await?;
 
     let response = state
         .generate_service

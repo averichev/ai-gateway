@@ -66,15 +66,6 @@ impl RoutesRepository {
         Ok(route)
     }
 
-    pub(crate) async fn has_provider_secrets(&self) -> Result<bool, RepositoryError> {
-        let exists = with_pool!(&self.pool, |pool| {
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM provider_secrets)")
-                .fetch_one(pool)
-                .await
-        })?;
-        Ok(exists)
-    }
-
     pub async fn get_provider_secret(
         &self,
         tenant_id: Uuid,

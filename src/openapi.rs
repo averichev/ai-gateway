@@ -36,7 +36,7 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
 
 Граница текущего MVP:
 
-- публичный клиентский контракт - `POST /api/v1/generate`;
+- клиентские методы — `POST /api/v1/generate` и `GET /api/v1/budget/openai`;
 - текущий реализованный provider kind - `openai-compatible`;
 - сервис не является прозрачной заменой OpenAI, Anthropic или Claude SDK;
 - Tool Calling передаёт определения, вызовы и результаты инструментов; gateway их не выполняет;
@@ -48,6 +48,10 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
 #[openapi(
     modifiers(&AdminSecurity),
     paths(
+        crate::http::budget::summary,
+        crate::http::budget::settings,
+        crate::http::budget::save,
+        crate::http::budget::remove,
         generate::handle_generate,
         crate::app::healthcheck,
         crate::http::admin::list_provider_models,
@@ -55,6 +59,9 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
     ),
     components(
         schemas(
+            crate::http::budget::BudgetSummary,
+            crate::http::budget::BudgetSettings,
+            crate::http::budget::SetBudgetBinding,
             ErrorBodyDto,
             ErrorResponseDto,
             GenerateMessageDto,
@@ -76,6 +83,7 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
         )
     ),
     tags(
+        (name = "budget", description = "Остаток бюджета проекта организации."),
         (name = "admin", description = "Административная диагностика конфигурации маршрутов."),
         (name = "health", description = "Проверка доступности HTTP-сервиса."),
         (name = "generation", description = "Основной provider-agnostic API для клиентских приложений."),
@@ -92,6 +100,10 @@ struct AdminSecurity;
 impl Modify for AdminSecurity {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
         if let Some(components) = openapi.components.as_mut() {
+            components.add_security_scheme(
+                "gateway_client",
+                SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+            );
             components.add_security_scheme(
                 "admin_session",
                 SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
@@ -118,6 +130,8 @@ mod tests {
         for path in [
             "/health",
             "/api/v1/generate",
+            "/api/v1/budget/openai",
+            "/api/admin/tenants/{tenant_id}/budget/openai",
             "/api/admin/tenants/{tenant_id}/providers/{provider_id}/models",
             "/api/admin/tenants/{tenant_id}/model-routes/{alias}/readiness",
         ] {

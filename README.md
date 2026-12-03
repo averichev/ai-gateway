@@ -46,7 +46,7 @@
 - `POST /api/v1/generate` для текста и структурированного Tool Calling;
 - admin API;
 - Swagger UI;
-- PrimeVue admin UI;
+- админка на React и Ant Design;
 - smoke-test генерации из админки;
 - Docker image с постоянным томом данных;
 - `agctl` для управления деплоем на VPS.
@@ -171,6 +171,10 @@ cargo clippy --all-targets -- -D warnings
 Для проверки PostgreSQL запустите `cargo test --features postgres-tests` с `DATABASE_URL` отдельного тестового экземпляра и правом `CREATE DATABASE`. Тот же набор тестов проверяет реальные HTTP payloads, полный цикл с одним/несколькими вызовами, `tool_choice`, сохранность аргументов, ошибки и лимиты, usage, machine auth, tenant-local routing и историю.
 
 ## Admin UI
+
+Для разработки используйте Node.js 22.12+ и работающий локальный шлюз. Команда `npm ci --prefix admin` устанавливает зависимости, а `npm run dev --prefix admin` запускает Vite на порту 5173. Запросы к `/api` проксируются на порт шлюза из `PORT` или `APP_PORT` (по умолчанию 8080).
+
+Проверки изоляции организаций и доступа по ролям запускаются из `admin/` командой `npm run test:e2e`. Перед первым запуском установите Chromium командой `npx playwright install chromium`.
 
 Admin UI доступен на корне сервиса, если собран `admin/dist`:
 

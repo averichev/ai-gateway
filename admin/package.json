@@ -3,26 +3,29 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Minimal PrimeVue admin for AI Gateway MVP",
+  "description": "React admin for AI Gateway",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {
-    "@primeuix/themes": "^2.0.3",
+    "@ant-design/icons": "^6.3.4",
+    "@tanstack/react-query": "^5.108.4",
+    "antd": "^6.7.2",
     "axios": "^1.21.1",
-    "primeicons": "^7.0.0",
-    "primevue": "^4.5.5",
-    "vue": "^3.5.46",
-    "vue-router": "^5.0.4"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^7.18.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^25.6.0",
-    "@vitejs/plugin-vue": "^6.0.6",
-    "sass": "^1.99.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "typescript": "^6.0.3",
-    "vite": "^8.4.0",
-    "vue-tsc": "^3.2.6"
+    "vite": "^8.4.0"
   }
 }

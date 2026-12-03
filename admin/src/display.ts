@@ -2,16 +2,8 @@ export function formatEnabled(value: boolean): string {
   return value ? 'включён' : 'выключен'
 }
 
-export function enabledSeverity(value: boolean): 'success' | 'danger' {
-  return value ? 'success' : 'danger'
-}
-
 export function formatSecretConfigured(value: boolean): string {
   return value ? 'задан' : 'не задан'
-}
-
-export function secretSeverity(value: boolean): 'success' | 'warn' {
-  return value ? 'success' : 'warn'
 }
 
 export function formatGlobalRole(role: string): string {
@@ -78,17 +70,36 @@ export function formatFinishReason(reason: string): string {
   }
 }
 
-export function finishReasonSeverity(reason: string): 'success' | 'info' | 'warn' | 'danger' | 'secondary' {
+export function finishReasonColor(reason: string) {
   switch (reason) {
     case 'stop':
       return 'success'
     case 'length':
-      return 'warn'
+      return 'warning'
     case 'content_filter':
-      return 'danger'
+      return 'error'
     case 'tool_calls':
-      return 'info'
+      return 'processing'
     default:
-      return 'secondary'
+      return 'default'
+  }
+}
+
+export function colorForStatus(status: string) {
+  switch (status) {
+    case 'success':
+      return 'success'
+    case 'route_not_found':
+    case 'invalid_request':
+      return 'warning'
+    case 'provider_timeout':
+    case 'provider_error':
+    case 'provider_invalid_response':
+    case 'provider_transport_error':
+    case 'gateway_misconfigured':
+    case 'storage_error':
+      return 'error'
+    default:
+      return 'default'
   }
 }

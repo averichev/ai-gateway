@@ -12,15 +12,10 @@ pub(crate) async fn serve(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let (name, file) = match AdminAssets::get(path) {
         Some(file) => (path, file),
-        None if !path.starts_with("api/")
-            && !path.starts_with("assets/")
-            && !path.contains('.') =>
-        {
-            (
-                "index.html",
-                AdminAssets::get("index.html").expect("embedded admin index"),
-            )
-        }
+        None if super::is_admin_page(path) => (
+            "index.html",
+            AdminAssets::get("index.html").expect("embedded admin index"),
+        ),
         None => return StatusCode::NOT_FOUND.into_response(),
     };
     let cache = if name.starts_with("assets/") {

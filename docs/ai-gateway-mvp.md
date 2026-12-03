@@ -23,7 +23,7 @@
 - один adapter `openai-compatible`;
 - хранение истории вызовов в таблице `requests`;
 - базовый admin API;
-- минимальный PrimeVue admin UI со smoke-test генерации;
+- админка на React и Ant Design с проверкой генерации;
 - один Docker-контейнер, внутри которого запускаются PostgreSQL и приложение.
 
 ## Что не делается в этой версии

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 #[cfg(not(feature = "embedded-admin"))]
 use {
-    axum::routing::get_service,
+    axum::{extract::Request, http::Uri, middleware::map_request, routing::get_service},
     std::path::Path,
-    tower_http::services::{ServeDir, ServeFile},
+    tower_http::services::ServeDir,
 };
 
 use axum::{
@@ -135,10 +135,16 @@ pub fn build_app(state: AppState) -> Router {
 
     #[cfg(not(feature = "embedded-admin"))]
     if Path::new(&admin_dist_dir).exists() {
-        router.fallback_service(get_service(
-            ServeDir::new(&admin_dist_dir)
-                .not_found_service(ServeFile::new(format!("{admin_dist_dir}/index.html"))),
-        ))
+        router.fallback_service(
+            get_service(ServeDir::new(&admin_dist_dir)).layer(map_request(
+                |mut request: Request| async move {
+                    if crate::http::is_admin_page(request.uri().path()) {
+                        *request.uri_mut() = Uri::from_static("/index.html");
+                    }
+                    request
+                },
+            )),
+        )
     } else {
         router
     }

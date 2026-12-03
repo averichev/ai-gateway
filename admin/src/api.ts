@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-const AUTH_TOKEN_KEY = 'ai-gateway.admin.token'
+export const AUTH_TOKEN_KEY = 'ai-gateway.admin.token'
 
 export interface BootstrapStatus {
   has_users: boolean
@@ -204,8 +204,8 @@ export interface UpdateSummary {
   }
 }
 
-export async function fetchUpdateSummary(): Promise<UpdateSummary> {
-  return (await adminApi.get<UpdateSummary>('/updates')).data
+export async function fetchUpdateSummary(signal?: AbortSignal): Promise<UpdateSummary> {
+  return (await adminApi.get<UpdateSummary>('/updates', { signal })).data
 }
 
 export function checkUpdate() {
@@ -243,13 +243,13 @@ export async function login(payload: { email: string; password: string }): Promi
   return data
 }
 
-export async function fetchMe(): Promise<AuthResponse> {
-  const { data } = await authApi.get<AuthResponse>('/me')
+export async function fetchMe(signal?: AbortSignal): Promise<AuthResponse> {
+  const { data } = await authApi.get<AuthResponse>('/me', { signal })
   return data
 }
 
-export async function fetchTenants(): Promise<TenantItem[]> {
-  const { data } = await adminApi.get<TenantItem[]>('/tenants')
+export async function fetchTenants(signal?: AbortSignal): Promise<TenantItem[]> {
+  const { data } = await adminApi.get<TenantItem[]>('/tenants', { signal })
   return data
 }
 
@@ -400,6 +400,10 @@ export function formatApiError(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
 }
 
+export function isUnauthorized(error: unknown): boolean {
+  return axios.isAxiosError(error) && error.response?.status === 401
+}
+
 export function formatDateTime(value: string | null): string {
   if (!value) {
     return '-'
@@ -409,23 +413,4 @@ export function formatDateTime(value: string | null): string {
     dateStyle: 'short',
     timeStyle: 'medium',
   }).format(new Date(value))
-}
-
-export function severityForStatus(status: string): 'success' | 'info' | 'warn' | 'danger' | 'secondary' {
-  switch (status) {
-    case 'success':
-      return 'success'
-    case 'route_not_found':
-    case 'invalid_request':
-      return 'warn'
-    case 'provider_timeout':
-    case 'provider_error':
-    case 'provider_invalid_response':
-    case 'provider_transport_error':
-    case 'gateway_misconfigured':
-    case 'storage_error':
-      return 'danger'
-    default:
-      return 'secondary'
-  }
 }

@@ -204,6 +204,12 @@ export interface UpdateSummary {
   }
 }
 
+export type ExportStatus = 'disabled' | 'pending' | 'error' | 'ok'
+
+export async function fetchDiagnostics(signal?: AbortSignal) {
+  return (await adminApi.get<{status: ExportStatus}>('/diagnostics', { signal })).data
+}
+
 export async function fetchUpdateSummary(signal?: AbortSignal): Promise<UpdateSummary> {
   return (await adminApi.get<UpdateSummary>('/updates', { signal })).data
 }

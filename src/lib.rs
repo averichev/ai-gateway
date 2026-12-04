@@ -1,6 +1,7 @@
 pub mod app;
 pub mod config;
 pub mod ctl;
+pub mod diagnostics;
 pub mod domain;
 pub mod http;
 pub mod openapi;

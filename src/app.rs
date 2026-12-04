@@ -53,6 +53,7 @@ pub fn build_app(state: AppState) -> Router {
 
     let router = Router::new()
         .route("/health", get(healthcheck))
+        .route("/api/admin/diagnostics", get(crate::diagnostics::overview))
         .route("/ready", get(updates::readiness))
         .merge(updates::routes(state.clone()))
         .route("/api/auth/bootstrap", get(auth::bootstrap_status))
@@ -187,7 +188,7 @@ pub async fn healthcheck() -> Json<HealthResponseDto> {
 #[derive(Debug)]
 pub struct AppHttpError {
     status_code: StatusCode,
-    body: ErrorResponseDto,
+    pub(crate) body: ErrorResponseDto,
 }
 
 impl AppHttpError {
@@ -259,8 +260,13 @@ impl From<ProviderError> for AppHttpError {
 
 impl IntoResponse for AppHttpError {
     fn into_response(self) -> Response {
-        tracing::warn!(request_id = %self.body.request_id, category = %self.body.error.code,
-            http_status = self.status_code.as_u16(), "HTTP request failed");
+        crate::technical_log!(
+            warn,
+            "HTTP request failed",
+            request_id = self.body.request_id.as_str(),
+            error_code = self.body.error.code.as_str(),
+            http_status = self.status_code.as_u16()
+        );
         (self.status_code, Json(self.body)).into_response()
     }
 }

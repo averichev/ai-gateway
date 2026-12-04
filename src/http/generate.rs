@@ -150,15 +150,27 @@ pub async fn handle_generate(
     headers: HeaderMap,
     payload: Result<Json<GenerateRequestDto>, JsonRejection>,
 ) -> Result<Json<GenerateResponseDto>, AppHttpError> {
-    let Json(payload) = payload.map_err(generation_json_error)?;
-    let client = require_gateway_client(&state, &headers).await?;
-
-    let response = state
-        .generate_service
-        .generate_for_client(payload, client.tenant_id, client.id)
-        .await?;
-
-    Ok(Json(response))
+    use opentelemetry::context::FutureExt;
+    let cx = crate::diagnostics::incoming(&headers);
+    let result: Result<_, AppHttpError> = async {
+        let Json(payload) = payload.map_err(generation_json_error)?;
+        let client = require_gateway_client(&state, &headers).await?;
+        let response = state
+            .generate_service
+            .generate_for_client(payload, client.tenant_id, client.id)
+            .await?;
+        Ok(Json(response))
+    }
+    .with_context(cx.clone())
+    .await;
+    let _guard = cx.attach();
+    match &result {
+        Ok(Json(response)) => crate::diagnostics::request_result(&response.id, None),
+        Err(error) => {
+            crate::diagnostics::request_result(&error.body.request_id, Some(&error.body.error.code))
+        }
+    }
+    result
 }
 
 pub fn generation_json_error(error: JsonRejection) -> AppHttpError {

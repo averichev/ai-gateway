@@ -1,8 +1,9 @@
 import { EyeOutlined } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
+import { Tag } from 'antd'
 import { Link } from 'react-router'
-import { fetchRequests, formatDateTime, type RequestListItem } from '../api'
-import { useTenant } from '../auth'
+import { fetchDiagnostics, fetchRequests, formatDateTime, type RequestListItem } from '../api'
+import { useAuth, useTenant } from '../auth'
 import { ApiError, ListActions, Page, RequestStatus } from '../components/Page'
 import { field, RecordsTable } from '../components/RecordsTable'
 
@@ -10,13 +11,19 @@ const column = field<RequestListItem>
 
 export default function RequestsListView() {
   const tenant = useTenant()
+  const { user } = useAuth()
+  const owner = user?.global_role === 'owner'
+  const diagnostics = useQuery({ queryKey: ['diagnostics'], queryFn: ({signal}) => fetchDiagnostics(signal), enabled: owner })
+  const exportLabel = {ok: 'Работает', pending: 'Ожидается отправка', error: 'Ошибка экспорта', disabled: 'Выключен'}
   const list = useQuery({ queryKey: ['requests', tenant.id], queryFn: () => fetchRequests(tenant.id) })
   return (
     <Page
       title="Запросы"
       description="Последние вызовы выбранной организации"
-      actions={<ListActions onRefresh={list.refetch} refreshing={list.isFetching} />}
+      actions={<ListActions onRefresh={() => { void list.refetch(); if (owner) void diagnostics.refetch() }} refreshing={list.isFetching} />}
     >
+      {owner && diagnostics.data && <p>Экспорт OTLP <Tag color={diagnostics.data.status === 'error' ? 'red' : undefined}>{exportLabel[diagnostics.data.status]}</Tag></p>}
+      {owner && <ApiError error={diagnostics.error} fallback="Не удалось проверить экспорт OTLP" />}
       <ApiError error={list.error} fallback="Не удалось загрузить журнал" />
       <RecordsTable
         rows={list.data}

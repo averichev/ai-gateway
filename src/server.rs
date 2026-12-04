@@ -1,8 +1,6 @@
 use std::{future::IntoFuture, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 use tokio::net::TcpListener;
-use tracing::info;
-use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::{
     app::{AppState, build_app},
@@ -29,7 +27,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
     let address = config::listen_address()?;
     let updates = Updates::launch(address).await?;
-    init_tracing();
+    crate::diagnostics::init().await;
 
     let config = AppConfig::from_env()?;
     let configured_key = config
@@ -90,7 +88,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = build_app(state);
     let listener = TcpListener::bind(address).await?;
 
-    info!(address = %listener.local_addr()?, "ai-gateway is listening");
+    crate::technical_log!(
+        info,
+        "ai-gateway is listening",
+        address = listener.local_addr()?.to_string().as_str()
+    );
 
     let (draining, drain_started) = tokio::sync::oneshot::channel();
     let shutdown_updates = updates.clone();
@@ -112,6 +114,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ = drain_started => tokio::time::timeout(Duration::from_secs(60), &mut server).await??,
     }
     tokio::time::timeout(Duration::from_secs(10), pool.close()).await?;
+    crate::diagnostics::shutdown().await;
     updates.finish_shutdown()?;
     Ok(())
 }
@@ -127,26 +130,6 @@ async fn termination_signal() {
     tokio::signal::ctrl_c()
         .await
         .expect("could not register Ctrl-C handler");
-}
-
-fn init_tracing() {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,tower_http=info,sqlx=warn"));
-
-    tracing_subscriber::registry()
-        .with(env_filter)
-        // Dependency debug events can include upstream URLs and database values.
-        // Expose our structured diagnostics and the sanitized HTTP trace only.
-        .with(tracing_subscriber::filter::filter_fn(
-            safe_diagnostic_target,
-        ))
-        .with(
-            fmt::layer()
-                .with_writer(std::io::stderr)
-                .with_target(false)
-                .compact(),
-        )
-        .init();
 }
 
 pub fn safe_diagnostic_target(metadata: &tracing::Metadata<'_>) -> bool {

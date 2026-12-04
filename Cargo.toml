@@ -9,6 +9,10 @@ postgres-tests = []
 embedded-admin = ["dep:rust-embed", "dep:mime_guess"]
 
 [dependencies]
+opentelemetry = { version = "0.32", default-features = false, features = ["trace", "logs"] }
+opentelemetry_sdk = { version = "0.32", default-features = false, features = ["trace", "logs"] }
+opentelemetry-http = { version = "0.32", features = ["reqwest-blocking"] }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = ["trace", "logs", "http-proto", "reqwest-blocking-client", "reqwest-rustls"] }
 async-trait = "0.1.89"
 aes-gcm = "0.10.3"
 argon2 = "0.5.3"
@@ -22,7 +26,7 @@ dotenvy = "0.15.7"
 hex = "0.4.3"
 owo-colors = "4.3.0"
 rand = "0.8.5"
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "rustls", "blocking"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.149", features = ["arbitrary_precision"] }
 sha2 = "0.10.9"

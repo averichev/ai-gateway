@@ -1,7 +1,10 @@
 use std::{sync::Arc, time::Instant};
 
 use axum::http::StatusCode;
-use tracing::{error, info, warn};
+use opentelemetry::{
+    Context, KeyValue,
+    trace::{SpanKind, TraceContextExt},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -82,6 +85,9 @@ impl GenerateService {
         gateway_client_id: Option<Uuid>,
     ) -> Result<GenerateResponseDto, ServiceError> {
         let request_id = new_request_id();
+        Context::current()
+            .span()
+            .set_attribute(KeyValue::new("request_id", request_id.clone()));
         let started_at = Instant::now();
         // Tools, arguments and results may contain secrets. Do not persist
         // previews for any request participating in a tool conversation.
@@ -126,10 +132,12 @@ impl GenerateService {
             prompt_preview: prompt_preview.clone(),
             started_at,
         };
-        let route = match self
-            .routes_repo
-            .resolve_route(tenant_id, &request.model)
-            .await
+        let route = match crate::diagnostics::stage(
+            "gateway.route",
+            SpanKind::Internal,
+            self.routes_repo.resolve_route(tenant_id, &request.model),
+        )
+        .await
         {
             Ok(route) => route,
             Err(error) => return Err(self.storage_error(&context, None, error).await),
@@ -203,7 +211,13 @@ impl GenerateService {
                     .await);
             }
         };
-        let result = match adapter.generate(&route, &request, &api_key).await {
+        let result = match crate::diagnostics::stage(
+            "provider.generate",
+            SpanKind::Client,
+            adapter.generate(&route, &request, &api_key),
+        )
+        .await
+        {
             Ok(result) => result,
             Err(error) => {
                 return Err(self
@@ -213,6 +227,15 @@ impl GenerateService {
         };
 
         let latency_ms = started_at.elapsed().as_millis() as i64;
+        let cx = Context::current();
+        if let Some(n) = result.usage.as_ref().and_then(|u| u.input_tokens) {
+            cx.span()
+                .set_attribute(KeyValue::new("input_tokens", i64::from(n)));
+        }
+        if let Some(n) = result.usage.as_ref().and_then(|u| u.output_tokens) {
+            cx.span()
+                .set_attribute(KeyValue::new("output_tokens", i64::from(n)));
+        }
         let response_preview =
             if !self.previews.enabled || request.uses_tools() || !result.tool_calls.is_empty() {
                 None
@@ -256,9 +279,12 @@ impl GenerateService {
         route: Option<&ResolvedRouteRecord>,
         error: RepositoryError,
     ) -> ServiceError {
-        error!(category = error.category(), request_id = %context.request_id,
-            tenant_id = %context.tenant_id, model_alias = %context.request.model,
-            "failed to read generation configuration");
+        crate::technical_log!(
+            error,
+            "failed to read generation configuration",
+            error_code = error.category(),
+            request_id = context.request_id
+        );
         self.store_request_log(RequestLogInsert {
             id: context.request_id.to_owned(),
             tenant_id: context.tenant_id,
@@ -284,12 +310,20 @@ impl GenerateService {
     }
 
     async fn store_request_log(&self, request: RequestLogInsert) {
-        info!(request_id = %request.id, tenant_id = %request.tenant_id,
-            gateway_client_id = ?request.gateway_client_id, model_alias = %request.model_alias,
-            provider = ?request.provider_code, status = %request.status,
-            latency_ms = ?request.latency_ms, "generation completed");
+        crate::technical_log!(
+            info,
+            "generation completed",
+            request_id = request.id.as_str(),
+            status = request.status.as_str(),
+            latency_ms = request.latency_ms
+        );
         if let Err(error) = self.requests_repo.insert_request(&request).await {
-            warn!(category = error.category(), request_id = %request.id, model_alias = %request.model_alias, "failed to persist request log");
+            crate::technical_log!(
+                warn,
+                "failed to persist request log",
+                error_code = error.category(),
+                request_id = request.id.as_str()
+            );
         }
     }
 
@@ -313,9 +347,8 @@ impl GenerateService {
         let client_message = error.client_message();
         let storage_status = error.storage_status();
         let storage_message = error.safe_diagnostic();
-        warn!(%request_id, %tenant_id, %model_alias, %provider_code,
-            category = %client_code, http_status = status_code.as_u16(),
-            upstream_status = ?error.upstream_status(), "provider generation failed");
+        crate::technical_log!(warn, "provider generation failed", request_id = request_id.as_str(), error_code = client_code.as_str(), http_status = status_code.as_u16(),
+            model_alias = model_alias.as_str(), upstream_status = ?error.upstream_status());
         let input_tokens = error.usage().and_then(|usage| usage.input_tokens);
         let output_tokens = error.usage().and_then(|usage| usage.output_tokens);
 
@@ -439,7 +472,12 @@ impl ServiceError {
 impl From<RepositoryError> for ServiceError {
     fn from(error: RepositoryError) -> Self {
         let request_id = new_request_id();
-        error!(category = error.category(), %request_id, "repository failure");
+        crate::technical_log!(
+            error,
+            "repository failure",
+            error_code = error.category(),
+            request_id = request_id.as_str()
+        );
         Self::new(
             request_id,
             StatusCode::INTERNAL_SERVER_ERROR,

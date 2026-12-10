@@ -3,7 +3,7 @@
 use crate::{
     app::{AppHttpError, AppState},
     domain::{
-        ResolvedRouteRecord,
+        GatewayClientAuthRecord, ResolvedRouteRecord,
         pricing::{CostQuote, fingerprint, route_pricing},
     },
     http::auth::require_gateway_client,
@@ -14,7 +14,7 @@ use axum::{
     body::{Body, Bytes},
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -126,10 +126,9 @@ pub async fn route(
 
 async fn prepare(
     state: &AppState,
-    headers: &HeaderMap,
+    client: GatewayClientAuthRecord,
     mut body: Value,
 ) -> Result<Prepared, AppHttpError> {
-    let client = require_gateway_client(state, headers).await?;
     let object = body.as_object_mut().ok_or_else(invalid)?;
     if object.keys().any(|k| {
         !matches!(
@@ -291,7 +290,8 @@ pub async fn quote(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Json<CostQuote>, AppHttpError> {
-    Ok(Json(prepare(&state, &headers, body).await?.quote))
+    let client = require_gateway_client(&state, &headers).await?;
+    Ok(Json(prepare(&state, client, body).await?.quote))
 }
 
 #[utoipa::path(post,path="/v1/responses",tag="generation",request_body=Value,params(("X-Gateway-Operation"=Option<Uuid>,Header),("X-Gateway-Quote"=Option<String>,Header)),responses((status=200,description="Native Responses SSE",content_type="text/event-stream"),(status=409)),security(("gateway_client"=[])))]
@@ -300,27 +300,54 @@ pub async fn stream(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Response, AppHttpError> {
-    let p = prepare(&state, &headers, body).await?;
-    let id = match (
+    let client = require_gateway_client(&state, &headers).await?;
+    let exists = || {
+        error(
+            StatusCode::CONFLICT,
+            "operation_exists",
+            "Операция уже зарегистрирована. Результат расчёта доступен в квитанции.",
+        )
+    };
+    let (id, binding) = match (
         headers.get("x-gateway-operation"),
         headers.get("x-gateway-quote"),
     ) {
-        (None, None) => Uuid::new_v4(),
-        (Some(id), Some(q)) => {
-            if q.as_bytes() != p.quote.binding.as_bytes() {
-                return Err(error(
-                    StatusCode::CONFLICT,
-                    "quote_changed",
-                    "Маршрут, тариф или запрос изменились.",
-                ));
-            }
-            id.to_str()
+        (None, None) => (Uuid::new_v4(), None),
+        (Some(id), Some(binding)) => {
+            let id = id
+                .to_str()
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .ok_or_else(invalid)?
+                .ok_or_else(invalid)?;
+            if state
+                .requests_repo
+                .operation(client.id, id)
+                .await?
+                .is_some()
+            {
+                return Err(exists());
+            }
+            (id, Some(binding.as_bytes()))
         }
         _ => return Err(invalid()),
     };
+    let p = match prepare(&state, client, body).await {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            let mut response = e.into_response();
+            response
+                .headers_mut()
+                .insert("x-gateway-dispatch", "not-started".parse().unwrap());
+            return Ok(response);
+        }
+    };
+    if binding.is_some_and(|b| b != p.quote.binding.as_bytes()) {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "quote_changed",
+            "Маршрут, тариф или запрос изменились.",
+        ));
+    }
     let hash = fingerprint(&p.body).ok_or_else(invalid)?;
     let deadline =
         chrono::Utc::now().timestamp_millis() + i64::from(p.route.provider_timeout_ms) + 30000;
@@ -329,11 +356,7 @@ pub async fn stream(
         .claim(p.client, id, &p.quote.binding, &hash, deadline)
         .await?
     {
-        return Err(error(
-            StatusCode::CONFLICT,
-            "operation_exists",
-            "Операция уже зарегистрирована. Результат расчёта доступен в квитанции.",
-        ));
+        return Err(exists());
     }
     let (opened, ready) = tokio::sync::oneshot::channel();
     let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);

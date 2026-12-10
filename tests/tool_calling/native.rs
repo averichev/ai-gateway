@@ -19,8 +19,14 @@ async fn native_stream_disconnect_replay_and_unknown_usage(pool: TestPool) {
         Router::new()
             .route(
                 "/responses/input_tokens",
-                post(|| async {
-                    Json(json!({"object":"response.input_tokens","input_tokens":100}))
+                post(|Json(raw): Json<Value>| async move {
+                    if raw["instructions"] == "reject-count" {
+                        return (StatusCode::TOO_MANY_REQUESTS, Json(Value::Null));
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({"object":"response.input_tokens","input_tokens":100})),
+                    )
                 }),
             )
             .route(
@@ -115,6 +121,15 @@ async fn native_stream_disconnect_replay_and_unknown_usage(pool: TestPool) {
             .bearer_auth("client-a")
     };
     let id = Uuid::new_v4();
+    let mut uncounted = body.clone();
+    uncounted["instructions"] = "reject-count".into();
+    let failed = send(id, &uncounted).send().await.unwrap();
+    assert_eq!(failed.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(failed.headers()["x-gateway-dispatch"], "not-started");
+    assert_eq!(
+        receipt(id).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
     let mut changed = body.clone();
     changed["input"][0]["content"] = "different input".into();
     assert_eq!(

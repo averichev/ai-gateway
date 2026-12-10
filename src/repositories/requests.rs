@@ -7,7 +7,7 @@ use super::{Database, RepositoryError};
 
 #[derive(Clone)]
 pub struct RequestsRepository {
-    pool: Database,
+    pub(super) pool: Database,
 }
 
 impl RequestsRepository {

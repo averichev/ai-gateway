@@ -4,6 +4,7 @@ pub(crate) mod assets;
 pub mod auth;
 pub mod budget;
 pub mod generate;
+pub mod metered;
 pub mod updates;
 
 pub(crate) fn is_admin_page(path: &str) -> bool {

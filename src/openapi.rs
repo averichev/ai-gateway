@@ -53,6 +53,7 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
         crate::http::budget::save,
         crate::http::budget::remove,
         generate::handle_generate,
+        crate::http::metered::quote, crate::http::metered::execute, crate::http::metered::lookup,
         crate::app::healthcheck,
         crate::http::admin::list_provider_models,
         crate::http::admin::model_route_readiness,

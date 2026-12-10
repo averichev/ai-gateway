@@ -70,7 +70,20 @@ export interface ProviderItem {
   updated_at: string
 }
 
+export type TokenRates = Record<'input' | 'cached_input' | 'output' | 'write_30m' | 'write_12h', string>
+export type RoutePricing = { mode: 'automatic' | 'free' } | {
+  mode: 'tariff'
+  source: string
+  version: string
+  max_input_tokens: number
+  rates: TokenRates
+  input_counting?: 'responses' | 'provider_limit'
+  long_context?: { above_input_tokens: number; rates: TokenRates } | null
+  off_peak?: 'deepseek_half_rate'
+}
+
 export interface ModelRouteItem {
+  pricing?: RoutePricing | null
   id: string
   tenant_id: string
   alias: string
@@ -362,6 +375,7 @@ export async function fetchRouteReadiness(tenantId: string, alias: string): Prom
 export async function saveModelRoute(
   tenantId: string,
   payload: {
+    pricing?: RoutePricing
     alias: string
     provider_code: string
     external_model: string

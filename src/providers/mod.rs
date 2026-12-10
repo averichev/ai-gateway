@@ -26,6 +26,24 @@ pub trait ProviderAdapter: Send + Sync {
         api_key: &str,
     ) -> Result<Vec<String>, ProviderError>;
 
+    async fn count_response_input(
+        &self,
+        _route: &ResolvedRouteRecord,
+        _request: &GenerateRequestDto,
+        _key: &str,
+    ) -> Result<i32, ProviderError> {
+        Err(ProviderError::InvalidConfiguration)
+    }
+
+    async fn generate_response(
+        &self,
+        _route: &ResolvedRouteRecord,
+        _request: &GenerateRequestDto,
+        _key: &str,
+    ) -> Result<ProviderGenerateResult, ProviderError> {
+        Err(ProviderError::InvalidConfiguration)
+    }
+
     async fn generate(
         &self,
         route: &ResolvedRouteRecord,
@@ -81,6 +99,8 @@ pub enum ProviderError {
     UnsupportedKind(String),
     #[error("invalid provider configuration")]
     InvalidConfiguration,
+    #[error("connection to provider could not be established")]
+    Connect,
     #[error("provider transport error: {0}")]
     Transport(String),
 }
@@ -89,9 +109,10 @@ impl ProviderError {
     pub fn http_status(&self) -> StatusCode {
         match self {
             Self::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
-            Self::Upstream { .. } | Self::Transport(_) | Self::InvalidResponse { .. } => {
-                StatusCode::BAD_GATEWAY
-            }
+            Self::Upstream { .. }
+            | Self::Connect
+            | Self::Transport(_)
+            | Self::InvalidResponse { .. } => StatusCode::BAD_GATEWAY,
             Self::ToolCallingNotSupported => StatusCode::BAD_REQUEST,
             Self::MissingProviderSecret(_)
             | Self::ProviderSecretUnavailable(_)
@@ -110,7 +131,7 @@ impl ProviderError {
             | Self::ProviderSecretUnavailable(_)
             | Self::UnsupportedKind(_)
             | Self::InvalidConfiguration => "gateway_misconfigured",
-            Self::Transport(_) => "provider_transport_error",
+            Self::Connect | Self::Transport(_) => "provider_transport_error",
         }
     }
 
@@ -139,7 +160,9 @@ impl ProviderError {
                 format!("Gateway не умеет работать с provider kind `{kind}`")
             }
             Self::InvalidConfiguration => "Некорректные параметры provider или маршрута".to_owned(),
-            Self::Transport(_) => "Не удалось связаться с AI-провайдером".to_owned(),
+            Self::Connect | Self::Transport(_) => {
+                "Не удалось связаться с AI-провайдером".to_owned()
+            }
         }
     }
 

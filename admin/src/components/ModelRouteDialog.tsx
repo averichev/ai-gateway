@@ -1,12 +1,13 @@
 import { ReloadOutlined } from '@ant-design/icons'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, AutoComplete, Button, Checkbox, Form, Input } from 'antd'
+import { Alert, AutoComplete, Button, Checkbox, Form, Input, InputNumber, Select } from 'antd'
 import {
   fetchProviderModels,
   formatApiError,
   saveModelRoute,
   type ModelRouteItem,
   type ProviderItem,
+  type TokenRates,
 } from '../api'
 import { useTenant } from '../auth'
 import { formatModelOptionLabel, matchProviderCatalog, recommendedModelId } from '../providerCatalog'
@@ -14,6 +15,10 @@ import { modelRoutes } from '../queries'
 import { FormDialog } from './FormDialog'
 import { requiredText, searchChoices } from '../forms'
 
+const rateLabels: Record<keyof TokenRates,string> = {
+  input: 'Обычный вход', cached_input: 'Чтение кэша', output: 'Выход',
+  write_30m: 'Запись кэша на 30 минут', write_12h: 'Запись кэша на 12 часов',
+}
 type RouteFields = Parameters<typeof saveModelRoute>[1]
 
 function defaultModel(provider?: ProviderItem) {
@@ -33,6 +38,7 @@ export function ModelRouteDialog({
   const tenant = useTenant()
   const client = useQueryClient()
   const [form] = Form.useForm<RouteFields>()
+  const mode = Form.useWatch(['pricing', 'mode'], form)
   const code = Form.useWatch('provider_code', form)
   const selected = providers.find((p) => p.code === code)
   const catalog = matchProviderCatalog(selected)
@@ -60,6 +66,10 @@ export function ModelRouteDialog({
         provider_code: v.provider_code.trim(),
         external_model: v.external_model.trim(),
         is_enabled: v.is_enabled,
+        pricing: v.pricing?.mode === 'tariff' ? {
+          ...((route?.pricing?.mode === 'tariff' && route.provider_code === v.provider_code && route.external_model === v.external_model) ? route.pricing : {}),
+          ...v.pricing,
+        } : { mode: v.pricing?.mode ?? 'automatic' },
       }),
     onSuccess: () => {
       void client.invalidateQueries(modelRoutes(tenant.id))
@@ -72,7 +82,8 @@ export function ModelRouteDialog({
       form={form}
       onClose={onClose}
       initialValues={
-        route ?? {
+        route ? { ...route, pricing: route.pricing ?? { mode: 'automatic' } } : {
+          pricing: { mode: 'automatic' },
           alias: 'smart-default',
           provider_code: providers[0]?.code ?? '',
           external_model: defaultModel(providers[0]),
@@ -145,6 +156,30 @@ export function ModelRouteDialog({
       {catalog?.status === 'planned' && (
         <Alert type="warning" showIcon title={catalog.name + ' требует отдельного адаптера.'} />
       )}
+      <Form.Item name={['pricing', 'mode']} label="Стоимость маршрута">
+        <Select options={[
+          { value: 'automatic', label: 'Опубликованный тариф модели' },
+          { value: 'tariff', label: 'Свой тариф в USD' },
+          { value: 'free', label: 'Бесплатное исполнение' },
+        ]} />
+      </Form.Item>
+      {mode === 'tariff' && <>
+        <Form.Item name={['pricing', 'source']} label="Источник тарифа" rules={requiredText}><Input maxLength={512} /></Form.Item>
+        <Form.Item name={['pricing', 'version']} label="Версия или дата тарифа" rules={requiredText}><Input maxLength={100} /></Form.Item>
+        <Form.Item name={['pricing', 'max_input_tokens']} label="Максимальный вход, токенов" rules={[{ required: true }]}
+          extra="Укажите ограничение провайдера на полный вход с историей и описаниями инструментов.">
+          <InputNumber min={1} max={2147483647} precision={0} />
+        </Form.Item>
+        <Form.Item name={['pricing', 'input_counting']} label="Оценка входа" initialValue="provider_limit">
+          <Select options={[{ value: 'provider_limit', label: 'По пределу провайдера для Chat Completions' },
+            { value: 'responses', label: 'По счётчику входа Responses API' }]} />
+        </Form.Item>
+        {(Object.entries(rateLabels) as [keyof TokenRates,string][]).map(([field,label]) =>
+          <Form.Item key={field} name={['pricing','rates',field]} label={label+' · USD за 1 млн токенов'}
+            rules={[{ required: true, pattern: /^\d{1,10}(?:\.\d{1,12})?$/, message: 'Укажите неотрицательную десятичную ставку.' }]}>
+            <Input inputMode="decimal" />
+          </Form.Item>)}
+      </>}
       <Form.Item name="is_enabled" valuePropName="checked">
         <Checkbox>Включён</Checkbox>
       </Form.Item>

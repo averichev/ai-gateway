@@ -15,6 +15,9 @@ use crate::{
     providers::{ProviderAdapter, ProviderError},
 };
 
+#[path = "openai_responses.rs"]
+mod responses;
+
 const MAX_UPSTREAM_BODY_BYTES: usize = 4 * 1024 * 1024;
 
 pub struct OpenAiCompatibleProvider {
@@ -119,6 +122,24 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
         Ok(ids)
     }
 
+    async fn count_response_input(
+        &self,
+        route: &ResolvedRouteRecord,
+        request: &GenerateRequestDto,
+        key: &str,
+    ) -> Result<i32, ProviderError> {
+        self.response_input(route, request, key).await
+    }
+
+    async fn generate_response(
+        &self,
+        route: &ResolvedRouteRecord,
+        request: &GenerateRequestDto,
+        key: &str,
+    ) -> Result<ProviderGenerateResult, ProviderError> {
+        self.response_generation(route, request, key).await
+    }
+
     async fn generate(
         &self,
         route: &ResolvedRouteRecord,
@@ -176,7 +197,16 @@ fn normalize_response(
     parsed: OpenAiResponsePayload,
     request: &GenerateRequestDto,
 ) -> Result<ProviderGenerateResult, ProviderError> {
-    let usage = parsed.usage.map(TokenUsageDto::from);
+    let usage = parsed.usage.map(|raw| {
+        let mut usage = TokenUsageDto::from(raw);
+        usage.provider_created_at = parsed.created;
+        if let (Some(expected), Some(reported)) =
+            (&request.options.service_tier, &parsed.service_tier)
+        {
+            usage.incomplete_breakdown |= expected != reported;
+        }
+        usage
+    });
     let invalid = |message: &str| invalid_response(message, usage.clone());
     let choice = parsed
         .choices
@@ -281,7 +311,9 @@ fn normalize_response(
 
 fn map_transport_error(error: reqwest::Error) -> ProviderError {
     // reqwest errors may contain URLs with secret query parameters.
-    if error.is_timeout() {
+    if error.is_connect() {
+        ProviderError::Connect
+    } else if error.is_timeout() {
         ProviderError::Timeout("request timed out".to_owned())
     } else {
         ProviderError::Transport("upstream request failed".to_owned())
@@ -361,6 +393,8 @@ struct OpenAiRequestPayload<'a> {
     tool_choice: Option<OpenAiToolChoicePayload<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<&'a str>,
     #[serde(flatten)]
     token_limit: Option<OpenAiTokenLimit>,
 }
@@ -401,6 +435,7 @@ impl<'a> OpenAiRequestPayload<'a> {
                 },
             }),
             temperature: request.options.temperature,
+            service_tier: request.options.service_tier.as_deref(),
             token_limit: request.options.max_tokens.map(|limit| {
                 if base_url.origin().ascii_serialization() == "https://api.openai.com" {
                     OpenAiTokenLimit::MaxCompletionTokens(limit)
@@ -501,6 +536,8 @@ struct OpenAiFunctionCallPayload {
 
 #[derive(Debug, Deserialize)]
 struct OpenAiResponsePayload {
+    created: Option<i64>,
+    service_tier: Option<String>,
     choices: Vec<OpenAiChoicePayload>,
     #[serde(default)]
     usage: Option<OpenAiUsagePayload>,
@@ -523,15 +560,63 @@ struct OpenAiChoiceMessagePayload {
 
 #[derive(Debug, Deserialize)]
 struct OpenAiUsagePayload {
+    prompt_cache_hit_tokens: Option<i32>,
+    prompt_cache_miss_tokens: Option<i32>,
     #[serde(default)]
+    #[serde(alias = "input_tokens")]
     prompt_tokens: Option<i32>,
+    #[serde(default, alias = "input_tokens_details")]
+    prompt_tokens_details: Option<CacheUsage>,
+
     #[serde(default)]
+    #[serde(alias = "output_tokens")]
     completion_tokens: Option<i32>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct CacheUsage {
+    cached_tokens: Option<i32>,
+    cache_write_tokens: Option<i32>,
+    cache_write_tokens_details: Option<WriteUsage>,
+}
+#[derive(Debug, Deserialize)]
+struct WriteUsage {
+    ttl_30m_tokens: Option<i32>,
+    ttl_12h_tokens: Option<i32>,
 }
 
 impl From<OpenAiUsagePayload> for TokenUsageDto {
     fn from(usage: OpenAiUsagePayload) -> Self {
+        let cache = usage.prompt_tokens_details.unwrap_or_default();
+        let (short, long, incomplete) = match cache.cache_write_tokens_details {
+            Some(parts) => {
+                let short = parts.ttl_30m_tokens.unwrap_or(0);
+                let long = parts.ttl_12h_tokens.unwrap_or(0);
+                (
+                    Some(short),
+                    Some(long),
+                    cache
+                        .cache_write_tokens
+                        .is_some_and(|total| short.checked_add(long) != Some(total)),
+                )
+            }
+            // Chat Completions uses the default short write lifetime.
+            None => (cache.cache_write_tokens, None, false),
+        };
         Self {
+            provider_created_at: None,
+            cached_input_tokens: cache.cached_tokens.or(usage.prompt_cache_hit_tokens),
+            cache_write_short_tokens: short,
+            cache_write_long_tokens: long,
+            incomplete_breakdown: incomplete
+                || cache
+                    .cached_tokens
+                    .zip(usage.prompt_cache_hit_tokens)
+                    .is_some_and(|(a, b)| a != b)
+                || usage
+                    .prompt_cache_hit_tokens
+                    .zip(usage.prompt_cache_miss_tokens)
+                    .is_some_and(|(hits, misses)| hits.checked_add(misses) != usage.prompt_tokens),
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
         }
@@ -675,6 +760,7 @@ mod tests {
 
         let provider = OpenAiCompatibleProvider::new().unwrap();
         let route = ResolvedRouteRecord {
+            tariff_json: None,
             provider_id: uuid::Uuid::new_v4(),
             external_model: "external-test-model".to_owned(),
             provider_code: "mock-provider".to_owned(),
@@ -690,6 +776,7 @@ mod tests {
             tools: vec![],
             tool_choice: None,
             options: GenerateOptionsDto {
+                service_tier: None,
                 temperature: Some(0.2),
                 max_tokens: Some(32),
             },
@@ -741,6 +828,7 @@ mod tests {
 
         let provider = OpenAiCompatibleProvider::new().unwrap();
         let route = ResolvedRouteRecord {
+            tariff_json: None,
             provider_id: uuid::Uuid::new_v4(),
             external_model: "external-test-model".to_owned(),
             provider_code: "mock-provider".to_owned(),
@@ -756,6 +844,7 @@ mod tests {
             tools: vec![],
             tool_choice: None,
             options: GenerateOptionsDto {
+                service_tier: None,
                 temperature: Some(0.2),
                 max_tokens: Some(32),
             },

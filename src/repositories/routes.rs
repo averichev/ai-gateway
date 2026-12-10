@@ -41,7 +41,7 @@ impl RoutesRepository {
                 r#"
                 SELECT
                     p.id AS provider_id,
-                    mr.external_model,
+                    mr.external_model, mr.tariff_json,
                     p.code AS provider_code,
                     p.kind AS provider_kind,
                     p.base_url AS provider_base_url,
@@ -231,7 +231,7 @@ impl RoutesRepository {
                     tenant_id,
                     alias,
                     provider_code,
-                    external_model,
+                    external_model, tariff_json,
                     is_enabled,
                     created_at,
                     updated_at
@@ -262,13 +262,16 @@ impl RoutesRepository {
                     alias,
                     provider_code,
                     external_model,
-                    is_enabled
+                    is_enabled, tariff_json
                 )
-                VALUES ($1, $2, $3, $4, $5, $6)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
                 ON CONFLICT (tenant_id, alias) DO UPDATE
                 SET
                     provider_code = EXCLUDED.provider_code,
                     external_model = EXCLUDED.external_model,
+                    tariff_json = CASE WHEN EXCLUDED.tariff_json IS NOT NULL THEN EXCLUDED.tariff_json
+                        WHEN model_routes.external_model=EXCLUDED.external_model AND model_routes.provider_code=EXCLUDED.provider_code
+                        THEN model_routes.tariff_json END,
                     is_enabled = EXCLUDED.is_enabled,
                     updated_at = CURRENT_TIMESTAMP
                 "#,
@@ -279,6 +282,7 @@ impl RoutesRepository {
             .bind(payload.provider_code.trim())
             .bind(payload.external_model.trim())
             .bind(payload.is_enabled)
+            .bind(payload.pricing.as_ref().map(|p| serde_json::to_string(p).expect("serializable tariff")))
             .execute(pool)
             .await?;
         });
@@ -335,7 +339,7 @@ impl RoutesRepository {
                     tenant_id,
                     alias,
                     provider_code,
-                    external_model,
+                    external_model, tariff_json,
                     is_enabled,
                     created_at,
                     updated_at

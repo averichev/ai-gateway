@@ -60,6 +60,20 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/auth/register", post(auth::bootstrap_register))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/me", get(auth::me))
+        .route(
+            "/api/v1/generate/quote",
+            post(crate::http::metered::quote).layer(DefaultBodyLimit::max(
+                crate::domain::validation::MAX_GENERATE_BODY_BYTES,
+            )),
+        )
+        .route(
+            "/api/v1/generate/operations/{id}",
+            get(crate::http::metered::lookup)
+                .post(crate::http::metered::execute)
+                .layer(DefaultBodyLimit::max(
+                    crate::domain::validation::MAX_GENERATE_BODY_BYTES,
+                )),
+        )
         .route("/api/v1/budget/openai", get(budget::summary))
         .route(
             "/api/admin/tenants/{tenant_id}/budget/openai",

@@ -12,6 +12,7 @@ macro_rules! with_pool {
 pub mod auth;
 pub(crate) mod budget;
 pub(crate) mod database;
+pub(crate) mod operations;
 pub mod requests;
 pub mod routes;
 

@@ -163,6 +163,7 @@ impl Harness {
                 .save_model_route(
                     tenants[i],
                     &SaveModelRouteRequestDto {
+                        pricing: None,
                         alias: "smart-default".into(),
                         provider_code: "mock".into(),
                         external_model: format!("tenant-{suffix}-model"),
@@ -1698,3 +1699,6 @@ async fn configuration_storage_failures_still_record_safe_technical_history(pool
     }
     assert_eq!(h.upstream_hits.load(Ordering::SeqCst), 0);
 }
+
+#[path = "tool_calling/metered.rs"]
+mod metered;

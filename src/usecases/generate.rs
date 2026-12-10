@@ -17,6 +17,49 @@ use crate::{
     security::SecretCrypto,
 };
 
+use crate::domain::pricing::{CostQuote, route_pricing};
+
+pub(crate) struct Binding {
+    pub client: Uuid,
+    pub id: Uuid,
+    pub token: String,
+    pub request_hash: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct MeteredResult {
+    pub operation_id: Uuid,
+    pub binding: String,
+    pub state: String,
+    pub charged_micro: Option<i64>,
+    pub response: Option<GenerateResponseDto>,
+}
+
+fn invalid(code: &str, message: &str) -> ServiceError {
+    ServiceError::new(new_request_id(), StatusCode::CONFLICT, code, message)
+}
+fn bind_tier(
+    request: &mut GenerateRequestDto,
+    route: &ResolvedRouteRecord,
+) -> Result<(), ServiceError> {
+    if request.options.max_tokens.is_none_or(|v| v <= 0)
+        || request
+            .options
+            .service_tier
+            .as_deref()
+            .is_some_and(|v| v != "default")
+    {
+        return Err(invalid(
+            "price_unbounded",
+            "Для оценки нужны стандартный режим и положительный максимум выхода.",
+        ));
+    }
+    if route.provider_base_url.trim_end_matches('/') == "https://api.openai.com/v1" {
+        request.options.service_tier = Some("default".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct GenerateService {
     routes_repo: Arc<RoutesRepository>,
@@ -60,13 +103,153 @@ impl GenerateService {
         }
     }
 
+    pub async fn quote(
+        &self,
+        mut request: GenerateRequestDto,
+        tenant: Uuid,
+        client: Uuid,
+    ) -> Result<CostQuote, ServiceError> {
+        request
+            .validate()
+            .map_err(|e| invalid("invalid_request", e))?;
+        let route = self
+            .routes_repo
+            .resolve_route(tenant, &request.model)
+            .await?
+            .ok_or_else(|| invalid("route_not_found", "Маршрут недоступен."))?;
+        bind_tier(&mut request, &route)?;
+        let pricing = route_pricing(&route);
+        let count = if pricing.counts_input() {
+            let adapter = self
+                .providers
+                .get(&route.provider_kind)
+                .ok_or_else(|| invalid("price_unbounded", "Подсчёт входа недоступен."))?;
+            let secret = self
+                .routes_repo
+                .get_provider_secret(tenant, route.provider_id)
+                .await?
+                .ok_or_else(|| invalid("gateway_misconfigured", "Ключ провайдера не настроен."))?;
+            let key = self
+                .secret_crypto
+                .provider_api_key(&secret)
+                .map_err(|_| invalid("gateway_misconfigured", "Ключ провайдера недоступен."))?;
+            Some(
+                adapter
+                    .count_response_input(&route, &request, &key)
+                    .await
+                    .map_err(|_| {
+                        invalid(
+                            "price_unbounded",
+                            "Провайдер не подтвердил число входных токенов.",
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        pricing
+            .quote(client, &route, &request, count)
+            .ok_or_else(|| {
+                invalid(
+                    "price_unbounded",
+                    "Тариф не позволяет ограничить стоимость.",
+                )
+            })
+    }
+
+    pub(crate) async fn receipt(
+        &self,
+        client: Uuid,
+        id: Uuid,
+    ) -> Result<MeteredResult, ServiceError> {
+        let row = self
+            .requests_repo
+            .operation(client, id)
+            .await?
+            .ok_or_else(|| {
+                ServiceError::new(
+                    new_request_id(),
+                    StatusCode::NOT_FOUND,
+                    "operation_not_found",
+                    "Операция не найдена.",
+                )
+            })?;
+        let response = match row.ciphertext.zip(row.nonce) {
+            Some((data, nonce)) => {
+                let text = self
+                    .secret_crypto
+                    .decrypt(&data, &nonce)
+                    .map_err(|_| invalid("storage_error", "Ответ недоступен."))?;
+                Some(
+                    serde_json::from_str(&text)
+                        .map_err(|_| invalid("storage_error", "Ответ недоступен."))?,
+                )
+            }
+            None => None,
+        };
+        let state = if row.state == "pending"
+            && chrono::Utc::now().timestamp_millis() > row.pending_until_ms
+        {
+            "indeterminate".to_owned()
+        } else {
+            row.state
+        };
+        Ok(MeteredResult {
+            operation_id: id,
+            binding: row.binding,
+            state,
+            charged_micro: row.charged_micro,
+            response,
+        })
+    }
+
+    pub(crate) async fn generate_bound(
+        &self,
+        request: GenerateRequestDto,
+        tenant: Uuid,
+        binding: Binding,
+    ) -> Result<MeteredResult, ServiceError> {
+        let client = binding.client;
+        let id = binding.id;
+        if let Some(row) = self.requests_repo.operation(client, id).await? {
+            if row.binding != binding.token || row.request_hash != binding.request_hash {
+                return Err(invalid(
+                    "operation_conflict",
+                    "ID уже занят другим запросом.",
+                ));
+            }
+            return self.receipt(client, id).await;
+        }
+        if let Err(e) = self
+            .generate_inner(request, tenant, Some(client), Some(&binding))
+            .await
+        {
+            if e.code != "operation_exists" {
+                return Err(e);
+            }
+            // Another worker claimed this ID after our first lookup.
+            let row = self
+                .requests_repo
+                .operation(client, id)
+                .await?
+                .ok_or(e.clone())?;
+            if row.binding != binding.token || row.request_hash != binding.request_hash {
+                return Err(invalid(
+                    "operation_conflict",
+                    "ID уже занят другим запросом.",
+                ));
+            }
+        }
+        self.receipt(client, id).await
+    }
+
     pub async fn generate_for_client(
         &self,
         request: GenerateRequestDto,
         tenant_id: Uuid,
         gateway_client_id: Uuid,
     ) -> Result<GenerateResponseDto, ServiceError> {
-        self.generate_inner(request, tenant_id, Some(gateway_client_id))
+        self.generate_inner(request, tenant_id, Some(gateway_client_id), None)
             .await
     }
 
@@ -75,14 +258,15 @@ impl GenerateService {
         request: GenerateRequestDto,
         tenant_id: Uuid,
     ) -> Result<GenerateResponseDto, ServiceError> {
-        self.generate_inner(request, tenant_id, None).await
+        self.generate_inner(request, tenant_id, None, None).await
     }
 
     async fn generate_inner(
         &self,
-        request: GenerateRequestDto,
+        mut request: GenerateRequestDto,
         tenant_id: Uuid,
         gateway_client_id: Option<Uuid>,
+        binding: Option<&Binding>,
     ) -> Result<GenerateResponseDto, ServiceError> {
         let request_id = new_request_id();
         Context::current()
@@ -173,6 +357,17 @@ impl GenerateService {
             }
         };
 
+        if binding.is_some() {
+            bind_tier(&mut request, &route)?;
+        }
+        let context = GenerationContext {
+            request: &request,
+            request_id: &request_id,
+            tenant_id,
+            gateway_client_id,
+            prompt_preview: prompt_preview.clone(),
+            started_at,
+        };
         let Some(adapter) = self.providers.get(&route.provider_kind) else {
             return Err(self
                 .provider_error_to_service_error(
@@ -211,15 +406,84 @@ impl GenerateService {
                     .await);
             }
         };
-        let result = match crate::diagnostics::stage(
-            "provider.generate",
-            SpanKind::Client,
-            adapter.generate(&route, &request, &api_key),
-        )
+        let pricing = route_pricing(&route);
+        if let Some(b) = binding {
+            let count = if pricing.counts_input() {
+                Some(
+                    adapter
+                        .count_response_input(&route, &request, &api_key)
+                        .await
+                        .map_err(|_| {
+                            invalid(
+                                "price_unbounded",
+                                "Провайдер не подтвердил число входных токенов.",
+                            )
+                        })?,
+                )
+            } else {
+                None
+            };
+            let quote = pricing
+                .quote(b.client, &route, &request, count)
+                .ok_or_else(|| invalid("price_unbounded", "Невозможно ограничить цену."))?;
+            if quote.binding != b.token {
+                return Err(invalid(
+                    "quote_changed",
+                    "Маршрут, тариф или запрос изменились.",
+                ));
+            }
+            let pending_until = chrono::Utc::now().timestamp_millis()
+                + i64::from(route.provider_timeout_ms.max(0))
+                + 30_000;
+            if !self
+                .requests_repo
+                .claim(b.client, b.id, &b.token, &b.request_hash, pending_until)
+                .await?
+            {
+                return Err(invalid(
+                    "operation_exists",
+                    "Операция уже зарегистрирована.",
+                ));
+            }
+        }
+        let result = match crate::diagnostics::stage("provider.generate", SpanKind::Client, async {
+            if binding.is_some() && pricing.counts_input() {
+                adapter.generate_response(&route, &request, &api_key).await
+            } else {
+                adapter.generate(&route, &request, &api_key).await
+            }
+        })
         .await
         {
             Ok(result) => result,
             Err(error) => {
+                if let Some(b) = binding {
+                    let rejected = matches!(
+                        error,
+                        ProviderError::ToolCallingNotSupported
+                            | ProviderError::Connect
+                            | ProviderError::InvalidConfiguration
+                            | ProviderError::Upstream {
+                                status: 400 | 401 | 403 | 404 | 422 | 429,
+                                ..
+                            }
+                    );
+                    let cost = if rejected {
+                        Some(0)
+                    } else {
+                        pricing.cost(error.usage())
+                    };
+                    let state = if rejected {
+                        "rejected"
+                    } else if cost.is_some() {
+                        "completed"
+                    } else {
+                        "indeterminate"
+                    };
+                    self.requests_repo
+                        .finish_operation(b.client, b.id, state, cost, None)
+                        .await?;
+                }
                 return Err(self
                     .provider_error_to_service_error(&context, &route, error)
                     .await);
@@ -265,12 +529,20 @@ impl GenerateService {
         })
         .await;
 
-        Ok(build_response(
-            request_id,
-            &request.model,
-            &route.provider_code,
-            result,
-        ))
+        let response = build_response(request_id, &request.model, &route.provider_code, result);
+        if let Some(b) = binding {
+            let cost = pricing.cost(response.usage.as_ref());
+            let data = serde_json::to_string(&response)
+                .map_err(|_| invalid("storage_error", "Ответ недоступен."))?;
+            let saved = self
+                .secret_crypto
+                .encrypt(&data)
+                .map_err(|_| invalid("storage_error", "Ответ недоступен."))?;
+            self.requests_repo
+                .finish_operation(b.client, b.id, "completed", cost, Some(saved))
+                .await?;
+        }
+        Ok(response)
     }
 
     async fn storage_error(

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use utoipa::ToSchema;
 
+pub mod pricing;
 pub mod validation;
 
 /// Internal generation request accepted by AI Gateway clients.
@@ -146,6 +147,9 @@ pub enum ToolChoicePolicy {
 /// Optional model generation parameters.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema)]
 pub struct GenerateOptionsDto {
+    /// Quoted OpenAI calls explicitly select the Standard tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
     /// Sampling temperature passed to the provider adapter when supported.
     ///
     /// Gateway does not normalize provider-specific ranges yet; use conservative
@@ -163,7 +167,7 @@ pub struct GenerateOptionsDto {
 /// Normalized generation response returned by the gateway.
 ///
 /// Provider-specific response envelopes are hidden behind provider adapters.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(example = json!({
     "id": "req_4d4d6f4df77f4c1e8260f60f052f63cc",
     "model": "smart-default",
@@ -189,7 +193,7 @@ pub struct GenerateResponseDto {
     #[schema(example = "Структура меню такая: ...")]
     pub output_text: String,
     /// Structured tool invocations. The client executes them outside gateway.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(required = false, max_items = 128)]
     pub tool_calls: Vec<ToolCallDto>,
     /// Normalized finish reason from the provider adapter.
@@ -213,6 +217,16 @@ pub enum FinishReason {
 /// Normalized token usage.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TokenUsageDto {
+    #[serde(skip)]
+    pub provider_created_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_short_tokens: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_long_tokens: Option<i32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete_breakdown: bool,
     /// Tokens consumed by the input prompt, when the provider reports them.
     #[schema(example = 120)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -313,6 +327,7 @@ pub struct ProviderConfigRecord {
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ModelRouteRecord {
+    pub tariff_json: Option<String>,
     pub id: uuid::Uuid,
     pub tenant_id: uuid::Uuid,
     pub alias: String,
@@ -325,6 +340,7 @@ pub struct ModelRouteRecord {
 
 #[derive(Debug, Clone, FromRow)]
 pub struct ResolvedRouteRecord {
+    pub tariff_json: Option<String>,
     pub provider_id: uuid::Uuid,
     pub external_model: String,
     pub provider_code: String,
@@ -556,6 +572,8 @@ pub struct SaveProviderSecretRequestDto {
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct SaveModelRouteRequestDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing: Option<pricing::RoutePricing>,
     #[schema(example = "smart-default")]
     pub alias: String,
     #[schema(example = "openai")]
@@ -724,6 +742,8 @@ pub struct ProviderDto {
 /// Model alias route visible to the admin API.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ModelRouteDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing: Option<pricing::RoutePricing>,
     pub id: uuid::Uuid,
     pub tenant_id: uuid::Uuid,
     /// Internal model alias accepted by `POST /api/v1/generate`.
@@ -804,6 +824,9 @@ impl From<ProviderConfigRecord> for ProviderDto {
 impl From<ModelRouteRecord> for ModelRouteDto {
     fn from(value: ModelRouteRecord) -> Self {
         Self {
+            pricing: value
+                .tariff_json
+                .and_then(|s| serde_json::from_str(&s).ok()),
             id: value.id,
             tenant_id: value.tenant_id,
             alias: value.alias,

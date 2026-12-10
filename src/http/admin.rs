@@ -377,6 +377,12 @@ pub async fn save_model_route(
     required_text(&payload.alias, "alias")?;
     required_text(&payload.provider_code, "provider_code")?;
     required_text(&payload.external_model, "external_model")?;
+    if payload.pricing.as_ref().is_some_and(|p| !p.valid()) {
+        return Err(AppHttpError::bad_request(
+            "invalid_tariff",
+            "Проверьте предельное число токенов, версию и ставки тарифа в USD.",
+        ));
+    }
 
     let route = state
         .routes_repo

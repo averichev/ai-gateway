@@ -105,6 +105,7 @@ impl ReadinessService {
         );
         if let Some(adapter) = adapter {
             let resolved = ResolvedRouteRecord {
+                tariff_json: route.tariff_json,
                 provider_id: provider.id,
                 provider_code: provider.code,
                 provider_kind: provider.kind,

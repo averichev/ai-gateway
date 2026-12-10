@@ -35,6 +35,16 @@ pub trait ProviderAdapter: Send + Sync {
         Err(ProviderError::InvalidConfiguration)
     }
 
+    async fn native_responses(
+        &self,
+        _route: &ResolvedRouteRecord,
+        _key: &str,
+        _body: &serde_json::Value,
+        _count: bool,
+    ) -> Result<reqwest::Response, ProviderError> {
+        Err(ProviderError::InvalidConfiguration)
+    }
+
     async fn generate_response(
         &self,
         _route: &ResolvedRouteRecord,

@@ -100,6 +100,15 @@ impl OpenAiCompatibleProvider {
     }
 }
 
+pub(crate) fn response_usage(doc: &Value) -> Option<TokenUsageDto> {
+    let mut usage = TokenUsageDto::from(
+        serde_json::from_value::<OpenAiUsagePayload>(doc["usage"].clone()).ok()?,
+    );
+    usage.provider_created_at = doc["created_at"].as_i64();
+    usage.incomplete_breakdown |= doc["service_tier"].as_str().is_some_and(|s| s != "default");
+    Some(usage)
+}
+
 fn normalize(
     doc: Value,
     request: &GenerateRequestDto,
@@ -107,12 +116,7 @@ fn normalize(
     let mut calls = Vec::new();
     let mut texts = Vec::new();
     let mut refused = false;
-    let raw_usage = serde_json::from_value::<OpenAiUsagePayload>(doc["usage"].clone()).ok();
-    let mut usage = raw_usage.map(TokenUsageDto::from);
-    if let Some(u) = usage.as_mut() {
-        u.provider_created_at = doc["created_at"].as_i64();
-        u.incomplete_breakdown |= doc["service_tier"].as_str().is_some_and(|s| s != "default");
-    }
+    let usage = response_usage(&doc);
     let error = || invalid_response("invalid Responses output", usage.clone());
     for item in doc["output"].as_array().ok_or_else(error)? {
         match item["type"].as_str(){

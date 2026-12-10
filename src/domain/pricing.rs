@@ -203,7 +203,26 @@ impl RoutePricing {
         request: &GenerateRequestDto,
         input_count: Option<i32>,
     ) -> Option<CostQuote> {
-        let output = request.options.max_tokens.filter(|v| *v > 0)?;
+        self.quote_payload(
+            client,
+            route,
+            request,
+            request.options.max_tokens?,
+            input_count,
+        )
+    }
+
+    pub(crate) fn quote_payload(
+        &self,
+        client: uuid::Uuid,
+        route: &ResolvedRouteRecord,
+        request: impl Serialize,
+        output: i32,
+        input_count: Option<i32>,
+    ) -> Option<CostQuote> {
+        if output <= 0 {
+            return None;
+        }
         // Chat Completions provides no exact preflight tokenizer for hidden framing and JSON schemas.
         // The route's contractual whole-prompt limit also bounds these tokens for every accepted request.
         let ceiling_micro = match self {

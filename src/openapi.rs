@@ -40,7 +40,7 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
 - текущий реализованный provider kind - `openai-compatible`;
 - сервис не является прозрачной заменой OpenAI, Anthropic или Claude SDK;
 - Tool Calling передаёт определения, вызовы и результаты инструментов; gateway их не выполняет;
-- vendor-compatible endpoints вроде `/v1/chat/completions`, streaming, embeddings и quotas пока не реализованы;
+- `POST /v1/responses` передаёт поток нативного маршрута, `POST /v1/responses/quote` связывает полный запрос с тарифом;
 - provider secrets хранятся encrypted-at-rest в `provider_secrets`, мастер-ключ берётся из `GATEWAY_MASTER_KEY` или файла `ai-gateway.key`.
 "#;
 
@@ -53,6 +53,7 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
         crate::http::budget::save,
         crate::http::budget::remove,
         generate::handle_generate,
+        crate::http::responses::quote, crate::http::responses::stream, crate::http::responses::route,
         crate::http::metered::quote, crate::http::metered::execute, crate::http::metered::lookup,
         crate::app::healthcheck,
         crate::http::admin::list_provider_models,

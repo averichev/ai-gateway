@@ -52,6 +52,12 @@ pub fn build_app(state: AppState) -> Router {
     let admin_dist_dir = state.admin_dist_dir.clone();
 
     let router = Router::new()
+        .route("/v1/responses", post(crate::http::responses::stream))
+        .route(
+            "/v1/responses/routes/{alias}",
+            get(crate::http::responses::route),
+        )
+        .route("/v1/responses/quote", post(crate::http::responses::quote))
         .route("/health", get(healthcheck))
         .route("/api/admin/diagnostics", get(crate::diagnostics::overview))
         .route("/ready", get(updates::readiness))

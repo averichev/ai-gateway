@@ -1702,3 +1702,6 @@ async fn configuration_storage_failures_still_record_safe_technical_history(pool
 
 #[path = "tool_calling/metered.rs"]
 mod metered;
+
+#[path = "tool_calling/native.rs"]
+mod native;

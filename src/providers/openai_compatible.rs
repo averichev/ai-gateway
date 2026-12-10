@@ -17,6 +17,7 @@ use crate::{
 
 #[path = "openai_responses.rs"]
 mod responses;
+pub(crate) use responses::response_usage;
 
 const MAX_UPSTREAM_BODY_BYTES: usize = 4 * 1024 * 1024;
 
@@ -120,6 +121,27 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
         ids.sort_unstable();
         ids.dedup();
         Ok(ids)
+    }
+
+    async fn native_responses(
+        &self,
+        route: &ResolvedRouteRecord,
+        key: &str,
+        body: &Value,
+        count: bool,
+    ) -> Result<reqwest::Response, ProviderError> {
+        let base = parse_base_url(&route.provider_base_url)
+            .map_err(|_| ProviderError::InvalidConfiguration)?;
+        let path = if count {
+            "responses/input_tokens"
+        } else {
+            "responses"
+        };
+        self.request(Method::POST, &base, path, route.provider_timeout_ms, key)?
+            .json(body)
+            .send()
+            .await
+            .map_err(map_transport_error)
     }
 
     async fn count_response_input(

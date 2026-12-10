@@ -4,7 +4,14 @@
 
 Клиентское приложение отправляет запрос в gateway по alias модели, например `smart-default`, и передаёт `Authorization: Bearer <gateway-client-token>`. Gateway определяет tenant по hash machine token, находит tenant-local route/provider, расшифровывает provider secret и возвращает нормализованный ответ.
 
-Важно: текущий MVP не является прозрачной заменой OpenAI API, Anthropic API или Claude API. Сейчас публичный контракт gateway - собственный `POST /api/v1/generate`. Если цель - чтобы клиент мог указать URL gateway и слать запросы ровно как в OpenAI/Claude SDK, нужно отдельно добавить vendor-compatible endpoints вроде `/v1/chat/completions` и/или provider-specific compatibility layer.
+Помимо общего контракта генерации шлюз предоставляет потоковый HTTP Responses для маршрутов с нативной поддержкой Responses API.
+
+### Потоковый Responses API
+
+- `GET /v1/responses/routes/{alias}` возвращает внешний идентификатор модели и признак бесплатного маршрута. Все запросы требуют machine token клиента.
+- `POST /v1/responses/quote` принимает тот же JSON, что и исполнение. Используйте `stream: true`, полную текстовую историю и определения локальных инструментов. Расчёт связывает маршрут, тело запроса, тариф и клиента. Для совместимого сервера с собственным URL задайте в тарифе `input_counting: responses` и настройте поддержку `/responses/input_tokens`.
+- `POST /v1/responses` с заголовками `X-Gateway-Operation` (UUID) и `X-Gateway-Quote` (binding) передаёт события SSE по мере поступления. Шлюз сохраняет идентификаторы инструментов и результаты. Для каждого нового шага клиент запрашивает свою квитанцию. Повтор UUID возвращает HTTP 409.
+- `GET /api/v1/generate/operations/{uuid}` возвращает статус и `charged_micro`. После разрыва клиентского соединения шлюз продолжает читать поток до завершения. Состояние `indeterminate` означает, что фактическая стоимость требует сверки.
 
 ## Зачем нужен
 

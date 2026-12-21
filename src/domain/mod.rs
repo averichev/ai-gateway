@@ -262,9 +262,13 @@ pub struct ErrorBodyDto {
     /// Known values include `invalid_request`, `route_not_found`,
     /// `provider_timeout`, `provider_error`, `provider_invalid_response`,
     /// `provider_transport_error`, `tool_calling_not_supported`, `gateway_misconfigured`, `storage_error`,
-    /// and `not_found`.
+    /// `unsupported_parameter` and `not_found`.
     #[schema(example = "provider_timeout")]
     pub code: String,
+    /// Gateway-defined name of an explicitly unsupported parameter, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub param: Option<String>,
     /// Human-readable error message safe to show in admin tooling.
     #[schema(example = "Провайдер не ответил вовремя")]
     pub message: String,

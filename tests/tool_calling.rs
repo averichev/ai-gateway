@@ -107,6 +107,15 @@ impl Harness {
         Self::with_previews(pool, ContentPreviewPolicy::default()).await
     }
     async fn with_previews(pool: TestPool, previews: ContentPreviewPolicy) -> Self {
+        let registry =
+            ProviderRegistry::new(vec![Arc::new(OpenAiCompatibleProvider::new().unwrap())]);
+        Self::with_registry(pool, previews, registry).await
+    }
+    async fn with_registry(
+        pool: TestPool,
+        previews: ContentPreviewPolicy,
+        registry: ProviderRegistry,
+    ) -> Self {
         let exchanges = Exchanges::default();
         let upstream_hits = Arc::new(AtomicUsize::new(0));
         let upstream = serve(
@@ -191,8 +200,6 @@ impl Harness {
         )
         .await
         .unwrap();
-        let registry =
-            ProviderRegistry::new(vec![Arc::new(OpenAiCompatibleProvider::new().unwrap())]);
         let readiness = ReadinessService::new(routes.clone(), registry.clone(), crypto.clone());
         let generate = GenerateService::new(
             routes.clone(),
@@ -1705,3 +1712,6 @@ mod metered;
 
 #[path = "tool_calling/native.rs"]
 mod native;
+
+#[path = "tool_calling/summary/mod.rs"]
+mod summary;

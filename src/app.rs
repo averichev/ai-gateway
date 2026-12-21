@@ -221,6 +221,7 @@ impl AppHttpError {
             request_id: format!("req_{}", Uuid::new_v4().simple()),
             error: ErrorBodyDto {
                 code: code.into(),
+                param: None,
                 message: message.into(),
             },
         }

@@ -40,7 +40,7 @@ pub enum RoutePricing {
         #[serde(default)]
         input_counting: InputCounting,
         #[serde(default)]
-        long_context: Option<LongContext>,
+        long_context: Option<Box<LongContext>>,
     },
 }
 
@@ -357,10 +357,10 @@ fn official(model: &str) -> Option<RoutePricing> {
         input_counting: InputCounting::Responses,
         rates: rates(&row[1])?,
         long_context: row.get(2).and_then(|r| {
-            Some(LongContext {
+            Some(Box::new(LongContext {
                 above_input_tokens: 272_000,
                 rates: rates(r)?,
-            })
+            }))
         }),
     })
 }

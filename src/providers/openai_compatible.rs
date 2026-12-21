@@ -10,9 +10,10 @@ use crate::{
         FinishReason, GenerateMessageDto, GenerateRequestDto, ProviderGenerateResult,
         ResolvedRouteRecord, TokenUsageDto, ToolCallDto, ToolChoiceDto, ToolChoicePolicy,
         ToolDefinitionDto,
+        pricing::RoutePricing,
         validation::{MAX_TOOLS, valid_tool_call},
     },
-    providers::{ProviderAdapter, ProviderError},
+    providers::{ProviderAdapter, ProviderError, ResponsesCapabilities, Support},
 };
 
 #[path = "openai_responses.rs"]
@@ -69,6 +70,25 @@ fn parse_base_url(base_url: &str) -> Result<Url, &'static str> {
     Ok(url)
 }
 
+// Exact API IDs only. See docs/reasoning-summary-report.md for snapshots, defaults and
+// OpenAI's supports_reasoning_summary_parameter / supports_reasoning_summaries flags.
+fn reasoning_summary(model: &str) -> Support {
+    match model {
+        "gpt-5.5" | "gpt-5.5-2026-04-23" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
+        | "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.3-astra" => Support::Supported,
+        // Documented non-reasoning model. Do not infer this from effort=none by default.
+        "gpt-4.1" | "gpt-4.1-2025-04-14" => Support::Unsupported,
+        _ => Support::Unknown,
+    }
+}
+
+pub(crate) fn summary_rejected(data: &[u8]) -> bool {
+    serde_json::from_slice::<OpenAiErrorPayload>(data).is_ok_and(|payload| {
+        payload.error.code.as_deref() == Some("unsupported_parameter")
+            && payload.error.param.as_deref() == Some("reasoning.summary")
+    })
+}
+
 async fn send_request(request: RequestBuilder) -> Result<(StatusCode, String), ProviderError> {
     let mut response = request.send().await.map_err(map_transport_error)?;
     let status = response.status();
@@ -92,6 +112,22 @@ impl ProviderAdapter for OpenAiCompatibleProvider {
 
     fn validate_config(&self, route: &ResolvedRouteRecord) -> Result<(), &'static str> {
         parse_base_url(&route.provider_base_url).map(|_| ())
+    }
+
+    fn responses_capabilities(
+        &self,
+        route: &ResolvedRouteRecord,
+        pricing: &RoutePricing,
+    ) -> Option<ResponsesCapabilities> {
+        let official = parse_base_url(&route.provider_base_url)
+            .is_ok_and(|url| url.as_str().trim_end_matches('/') == "https://api.openai.com/v1");
+        if official {
+            Some(ResponsesCapabilities {
+                reasoning_summary: reasoning_summary(&route.external_model),
+            })
+        } else {
+            pricing.counts_input().then(ResponsesCapabilities::default)
+        }
     }
 
     async fn list_models(

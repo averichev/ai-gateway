@@ -8,8 +8,8 @@
 ## Общие принципы
 
 - Все клиентские приложения ходят только в gateway.
-- Внешние форматы OpenAI/Anthropic/Gemini не являются публичным контрактом gateway.
-- Запросы к `/api/v1/generate` и `/api/v1/budget/openai` требуют `Authorization: Bearer <gateway-client-token>`.
+- Основной контракт `/api/v1/generate` независим от провайдера. Для нативных маршрутов доступен [потоковый Responses API с метаданными и публичным резюме](../README.md#публичное-резюме-модели).
+- Запросы к `/api/v1/generate`, `/api/v1/budget/openai` и `/v1/responses`, включая их подмаршруты, требуют `Authorization: Bearer <gateway-client-token>`.
 - Admin API требует admin session token из `POST /api/auth/login`.
 
 ## GET `/api/v1/budget/openai`

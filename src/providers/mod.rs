@@ -8,9 +8,24 @@ use thiserror::Error;
 
 use crate::domain::{
     GenerateRequestDto, ProviderGenerateResult, ResolvedRouteRecord, TokenUsageDto,
+    pricing::RoutePricing,
 };
 
 pub use openai_compatible::OpenAiCompatibleProvider;
+
+/// Unknown options may still work when requested explicitly on a compatible proxy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Support {
+    #[default]
+    Unknown,
+    Supported,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResponsesCapabilities {
+    pub reasoning_summary: Support,
+}
 
 #[async_trait]
 pub trait ProviderAdapter: Send + Sync {
@@ -18,6 +33,15 @@ pub trait ProviderAdapter: Send + Sync {
 
     /// Pure configuration validation; must never contact upstream.
     fn validate_config(&self, route: &ResolvedRouteRecord) -> Result<(), &'static str>;
+
+    /// Local metadata only. None means this route cannot serve native Responses.
+    fn responses_capabilities(
+        &self,
+        _route: &ResolvedRouteRecord,
+        _pricing: &RoutePricing,
+    ) -> Option<ResponsesCapabilities> {
+        None
+    }
 
     async fn list_models(
         &self,

@@ -735,6 +735,7 @@ impl ServiceError {
             request_id: self.request_id.clone(),
             error: ErrorBodyDto {
                 code: self.code.clone(),
+                param: None,
                 message: self.message.clone(),
             },
         }

@@ -36,10 +36,11 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
 
 Граница текущего MVP:
 
-- клиентские методы — `POST /api/v1/generate` и `GET /api/v1/budget/openai`;
+- клиентские методы требуют `Authorization: Bearer <gateway-client-token>`;
 - текущий реализованный provider kind - `openai-compatible`;
 - сервис не является прозрачной заменой OpenAI, Anthropic или Claude SDK;
 - Tool Calling передаёт определения, вызовы и результаты инструментов; gateway их не выполняет;
+- `GET /v1/responses/routes/{alias}` возвращает модель, признак бесплатного маршрута и возможности для текущей организации;
 - `POST /v1/responses` передаёт поток нативного маршрута, `POST /v1/responses/quote` связывает полный запрос с тарифом;
 - provider secrets хранятся encrypted-at-rest в `provider_secrets`, мастер-ключ берётся из `GATEWAY_MASTER_KEY` или файла `ai-gateway.key`.
 "#;
@@ -64,6 +65,8 @@ const API_DESCRIPTION: &str = r#"AI Gateway - внутренний HTTP gateway 
             crate::http::budget::BudgetSummary,
             crate::http::budget::BudgetSettings,
             crate::http::budget::SetBudgetBinding,
+            crate::http::responses::RouteMetadata,
+            crate::http::responses::RouteCapabilities,
             ErrorBodyDto,
             ErrorResponseDto,
             GenerateMessageDto,
